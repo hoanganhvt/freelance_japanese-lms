@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif;
+  --font-jp: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --font-exam: Inter, "Noto Sans JP", ui-sans-serif, system-ui, sans-serif;
+
+  --color-coral: #e5484d;
+  --color-cta: #d13b42;
+  --color-cta-deep: #b4343a;
+  --color-ink: #1d1d1f;
+  --color-ink-2: #6e6e73;
+  --color-ink-3: #86868b;
+  --color-blush: #fdecec;
+  --color-cream: #f5f5f7;
+  --color-line: #e5e5ea;
+  --color-field: #d2d2d7;
+  --color-chip: #f2f2f4;
+  --color-ok: #22a45d;
+  --color-ok-bg: #eaf7ef;
+  --color-ok-ink: #15803d;
+  --color-warn-bg: #fff4e0;
+  --color-warn-ink: #8a5a00;
+  --color-gold: #f5b53f;
+  --color-sky: #2f6fde;
+  --color-teal: #1aa3b8;
+  --color-violet: #8b5cf6;
+
+  /* Giao diện thi JFT (theo onjft) */
+  --color-jft: #5b8a24;
+  --color-jft-dark: #3f6a14;
+  --color-jft-light: #6ea12f;
+  --color-jft-orange: #e09a2a;
+  --color-jft-red: #c64545;
+  --color-jft-info: #eef5fd;
+  --color-jft-info-line: #d3e3f6;
+}
+
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font-family: var(--font-sans); color: var(--color-ink); background: #fff; }
+rt { font-size: 0.5em; font-weight: 400; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--color-sky); outline-offset: 2px; }
+
+.exam-dark { --ex-bg: #191919; --ex-fg: #e4e2de; --ex-panel: #222220; --ex-line: rgba(255,255,255,.1); --ex-opt-line: #8a8a86; --ex-info: #1e2a38; --ex-info-line: #2c3e55; --ex-sel: #4a3517; --ex-ok: #23361a; --ex-bad: #3a1f1f; --ex-muted: #a8a6a2; }
+.exam-light { --ex-bg: #ffffff; --ex-fg: #1d1d1f; --ex-panel: #fafafa; --ex-line: #ececec; --ex-opt-line: #333333; --ex-info: #eef5fd; --ex-info-line: #d3e3f6; --ex-sel: #fde5cc; --ex-ok: #e6f2dc; --ex-bad: #fbe4e4; --ex-muted: #6b6b6b; }
