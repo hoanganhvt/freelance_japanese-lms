@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '@/api'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
-import { CourseCard } from '@/components/CourseCard'
+import { CourseShowcase } from '@/components/CourseShowcase'
 import { Icon } from '@/components/Icon'
-import { LinkButton, PageLoading, SectionTitle } from '@/components/ui'
+import { ErrorBox, LinkButton, PageLoading, SectionTitle } from '@/components/ui'
 import { cx, fmtDate } from '@/lib/utils'
 import { useSettings } from '@/lib/auth'
 import { heroBackground } from '@/lib/contact'
@@ -64,7 +64,7 @@ export default function HomePage() {
         <div className="min-w-0 flex-[1_1_480px]">
           <p className="mb-3.5 text-[15px] font-semibold text-cta">Khoá học tiếng Nhật online · JFT · JLPT · Tokutei</p>
           <h1 className="text-[42px] font-extrabold leading-[1.06] tracking-[-1.9px] sm:text-[56px]">Học tiếng Nhật,<br />luyện đề như thi thật.</h1>
-          <p className="mt-5 max-w-[520px] text-lg leading-relaxed text-[#4a4a4f] sm:text-[19px]">Mỗi khoá học có 1 bài học thử miễn phí. Video bài giảng, bài tập trắc nghiệm và đề thi mô phỏng đúng giao diện JFT-Basic — nộp bài là có điểm và đáp án ngay.</p>
+          <p className="mt-5 max-w-[520px] text-lg leading-relaxed text-[#4a4a4f] sm:text-[19px]">Luyện đề JFT-Basic theo chuyên đề hoặc ôn kỹ năng theo ngành Tokutei. Đề thi chấm điểm ngay sau khi nộp.</p>
           <div className="mt-6 flex flex-wrap gap-2.5">
             {[['文', '#2f6fde', 'JFT-Basic A2'], ['語', '#f5b53f', 'JLPT N5 – N4'], ['特', '#22a45d', 'Tokutei Ginou']].map(([k, c, t], i) => (
               <span key={t} className={cx('flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-semibold', i === 0 ? 'border-[1.5px] border-ink' : 'border border-field')}>
@@ -81,12 +81,12 @@ export default function HomePage() {
       </section>
       </div>
 
-      <section id="khoa-hoc" className="bg-cream px-6 py-24">
+      <section id="khoa-hoc" className="bg-white px-6 py-16">
         <div className="mx-auto max-w-[1200px]">
-          <SectionTitle center eyebrow="Khoá học" title="Chọn khoá hợp với mục tiêu." sub="Mỗi khoá có thời hạn 2 tháng tính từ ngày được cấp tài khoản. Một bài học của mọi khoá đều mở miễn phí." />
-          {courses.loading ? <PageLoading /> : (
-            <div className="mt-11 grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(260px,1fr))]">
-              {courses.data?.map((c, i) => <CourseCard key={c.id} c={c} featured={i === 0} />)}
+          <SectionTitle center eyebrow="Khoá học" title="Chọn khoá hợp với mục tiêu." sub="Mỗi khoá có thời hạn 2 tháng tính từ ngày được cấp tài khoản." />
+          {courses.loading ? <PageLoading /> : courses.error ? <ErrorBox error={courses.error} onRetry={courses.reload} /> : (
+            <div className="mt-11">
+              <CourseShowcase courses={courses.data ?? []} />
             </div>
           )}
         </div>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Logo, LinkButton } from '@/components/ui'
 import { Icon } from '@/components/Icon'
+import { SocialWidget } from '@/components/Social'
 import { homeFor, useAuth, useSettings } from '@/lib/auth'
 import { cx } from '@/lib/utils'
 import { useEffect } from 'react'
@@ -91,6 +92,7 @@ export default function PublicLayout() {
       <PublicHeader />
       <main className="flex-1"><Outlet /></main>
       <PublicFooter />
+      <SocialWidget />
     </div>
   )
 }

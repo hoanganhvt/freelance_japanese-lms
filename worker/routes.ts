@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { ApiError, type Api } from '../src/api/contract'
+import { PRACTICE_TOPIC_KINDS } from '../src/lib/courseExams'
+import { QUIZ_QUESTION_LIMIT } from '../src/lib/practiceQuiz'
 
 const id = z.string().regex(/^[\w-]{1,120}$/).refine(value => !['__proto__', 'constructor', 'prototype'].includes(value))
 const str = z.string().max(1000)
@@ -13,20 +15,37 @@ const url = z.union([z.literal(''), z.url({ protocol: /^https?$/ }), z.string().
 const passageStyle = z.enum(['message', 'notice', 'plain'])
 const registration = z.object({ email, name, phone: z.string().max(30), courseId: id })
 const lesson = z.object({ courseId: id, title: str.optional(), isFree: z.boolean().optional() })
-const topic = z.object({ lessonId: id, title: str.optional(), kind: z.enum(['video', 'kanji', 'vocab', 'grammar', 'listening', 'reading', 'exam', 'other']).optional() })
+const topic = z.object({ lessonId: id, title: str.optional(), kind: z.enum(['video', 'kanji', 'vocab', 'grammar', 'listening', 'reading', 'exam', 'knowledge', 'other']).optional() })
 const item = z.object({
-  topicId: id, title: str.optional(), type: z.enum(['video', 'quiz', 'exam', 'document']).optional(),
+  topicId: id.optional(), lessonId: id.optional(), title: str.optional(), type: z.enum(['video', 'quiz', 'exam', 'document']).optional(),
   youtubeUrl: url.optional(), body: long.optional(), quizId: id.optional(), examId: id.optional(),
+  vocabulary: z.boolean().optional(),
 })
+const resource = z.object({ title: name, description: z.string().trim().max(300), url: z.string().trim().min(1).max(2048) })
+const textFormat = z.object({
+  start: z.number().int().nonnegative(), end: z.number().int().positive(), styles: z.number().int().min(1).max(7),
+})
+const optionFormat = z.array(textFormat).max(1000)
+function formatFits(text: string, format: z.infer<typeof textFormat>[]) {
+  return format.every(({ start, end }, i) => start < end && end <= text.length && (!i || format[i - 1].end <= start))
+}
 const question = z.object({
   id, text: long, options: z.tuple([str, str, str, str]), answer: choice, explanation: long.optional(),
+  instruction: str.optional(), instructionFormat: optionFormat.optional(),
+  textFormat: z.array(textFormat).max(30_000).optional(),
+  optionFormats: z.tuple([optionFormat, optionFormat, optionFormat, optionFormat]).optional(),
+  optionImageUrls: z.tuple([url, url, url, url]).optional(),
   imageUrl: url.optional(), audioUrl: url.optional(), audioScript: long.optional(), passage: long.optional(),
+  passageFormat: z.array(textFormat).max(30_000).optional(),
   passageStyle: passageStyle.optional(), passageAuthor: str.optional(), section: choice.optional(), group: str.optional(),
-})
+}).refine(q => !q.textFormat || formatFits(q.text, q.textFormat), { path: ['textFormat'] })
+  .refine(q => !q.instructionFormat || formatFits(q.instruction ?? '', q.instructionFormat), { path: ['instructionFormat'] })
+  .refine(q => !q.passageFormat || formatFits(q.passage ?? '', q.passageFormat), { path: ['passageFormat'] })
+  .refine(q => !q.optionFormats || q.optionFormats.every((format, i) => formatFits(q.options[i], format)), { path: ['optionFormats'] })
 const quiz = z.object({
   title: str, instruction: long.optional(), audioUrl: url.optional(), audioScript: long.optional(),
   audioTitle: str.optional(), imageUrl: url.optional(), passage: long.optional(), passageStyle: passageStyle.optional(),
-  questions: z.array(question).max(200),
+  questions: z.array(question).max(QUIZ_QUESTION_LIMIT),
 })
 const exam = z.object({
   courseId: id, title: str, durationMin: z.number().int().min(1).max(600), scale: z.union([z.literal(0), z.literal(100), z.literal(250)]),
@@ -34,11 +53,14 @@ const exam = z.object({
   sections: z.array(z.object({ name: str, jp: str, vi: str })).min(1).max(4), questions: z.array(question).max(200),
   published: z.boolean(), maxPlays: z.number().int().min(0).max(100),
 })
+const examPlacement = z.object({ lessonId: id.optional(), topicId: id.optional(), topicKind: z.enum(PRACTICE_TOPIC_KINDS).optional(), category: z.enum(PRACTICE_TOPIC_KINDS).nullable().optional() })
 const course = z.object({
   slug: z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), code: str, title: name, short: str,
   description: long, price: z.number().int().min(0).max(1_000_000_000).nullable(), color: z.string().regex(/^#[a-f\d]{6}$/i),
   icon: str, teacherName: str, durationMonths: z.number().int().min(1).max(120), published: z.boolean(),
   highlights: z.array(str).max(40), introYoutubeUrl: url,
+  category: z.enum(['jft', 'tokutei', 'other']), japaneseTitle: z.string().trim().max(120),
+  displayOrder: z.number().int().min(1).max(9999),
 }).partial()
 const news = z.object({ title: name, excerpt: str, body: long, tag: str, published: z.boolean(), publishedAt: siteDate }).partial()
 const socialLink = z.object({ url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]), count: z.string().max(30), detail: z.string().max(100) })
@@ -137,6 +159,7 @@ json('POST', '/public/feedback', feedback, (a, _, b) => a.pub.createFeedback(b))
 get('/public/reviews', a => a.pub.reviews())
 
 get('/me/courses', a => a.student.myCourses())
+get('/me/courses/:course', (a, [courseId]) => a.student.course(courseId))
 get('/me/courses/:course/lessons', (a, [courseId]) => a.student.lesson(courseId))
 get('/me/courses/:course/lessons/:lesson', (a, [courseId, lessonId]) => a.student.lesson(courseId, lessonId))
 json('PUT', '/me/quizzes/:quiz/answers/:question', z.object({ choice }), (a, [q, i], b) => a.student.saveAnswer(q, i, b.choice))
@@ -156,6 +179,9 @@ json('PUT', '/me/reviews/:course', z.object({ rating, content: reviewText }), (a
 
 get('/teacher/courses', a => a.teacher.courses())
 get('/teacher/courses/:course/outline', (a, [i]) => a.teacher.outline(i))
+json('POST', '/teacher/courses/:course/resources', resource, (a, [courseId], body) => a.teacher.saveResource({ ...body, courseId }))
+json('PATCH', '/teacher/courses/:course/resources/:resource', resource, (a, [courseId, id], body) => a.teacher.saveResource({ ...body, courseId, id }))
+del('/teacher/courses/:course/resources/:resource', (a, [courseId, id]) => a.teacher.deleteResource(courseId, id))
 json('POST', '/teacher/lessons', lesson, (a, _, b) => a.teacher.saveLesson(b))
 json('PATCH', '/teacher/lessons/:lesson', lesson, (a, [i], b) => a.teacher.saveLesson({ ...b, id: i }))
 del('/teacher/lessons/:lesson', (a, [i]) => a.teacher.deleteLesson(i))
@@ -172,6 +198,8 @@ get('/teacher/quizzes/:quiz', (a, [i]) => a.teacher.quiz(i))
 json('PUT', '/teacher/quizzes/:quiz', quiz, (a, [i], b) => a.teacher.saveQuiz({ ...b, id: i }))
 get('/teacher/exams/:exam', (a, [i]) => a.teacher.exam(i))
 json('PUT', '/teacher/exams/:exam', exam, (a, [i], b) => a.teacher.saveExam({ ...b, id: i }))
+json('POST', '/teacher/courses/:course/exams', z.object({ placement: examPlacement, exam: exam.omit({ courseId: true }).extend({ id }) }), (a, [c], b) => a.teacher.createExam(c, b.placement, b.exam))
+json('PATCH', '/teacher/courses/:course/exam-items/:item', examPlacement, (a, [c, i], b) => a.teacher.moveExam(c, i, b))
 json('POST', '/teacher/import/google-form', z.object({ url: str }), (a, _, b) => a.teacher.importGoogleForm(b.url))
 get('/teacher/courses/:course/progress', (a, [i]) => a.teacher.progress(i))
 get('/teacher/courses/:course/students/:student/attempts', (a, [c, u]) => a.teacher.studentAttempts(u, c))

@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '@/api'
-import type { CourseOutline, ExamSource, ParsedQuestion } from '@/api/types'
+import type { ExamPlacement, ExamSource, ParsedQuestion } from '@/api/types'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
 import { PageHead } from '@/layouts/DashLayout'
-import { Badge, Button, Field, Input, Segmented, Select, Textarea, errMsg, useToast } from '@/components/ui'
+import { Badge, Button, ErrorBox, Field, Input, Segmented, Select, Textarea, errMsg, useToast, useUploadStatus } from '@/components/ui'
 import { Icon } from '@/components/Icon'
-import { Furigana } from '@/components/Furigana'
-import { UploadButton } from '@/components/QuestionEditor'
+import { ExamCategoryField, ExamPlacementFields } from '@/components/ExamPlacementFields'
+import { COURSE_CATEGORIES, courseCategory } from '@/lib/courseCatalog'
+import { FormattedQuestionInput } from '@/components/FormattedQuestionInput'
+import { Furigana, furiganaExample, Lines } from '@/components/Furigana'
+import { pastedImage, QuestionAudioUpload, QuestionInstructionInput, QuestionOptionEditor, UploadButton } from '@/components/QuestionEditor'
 import { extractPdfText, parseQuestionsFromText } from '@/lib/parseExam'
-import { JFT_SECTIONS, contentProblem, cx, optionProblem, uid } from '@/lib/utils'
+import { JFT_SECTIONS, contentProblem, cx, optionFilled, optionProblem, uid } from '@/lib/utils'
 
 type Row = ParsedQuestion & { id: string }
 const SAMPLE = `文字と語彙
@@ -25,6 +28,7 @@ A. パン B. みず C. ごはん D. にく
 export default function ImportPage() {
   useDocumentTitle('Import đề thi')
   const toast = useToast()
+  const withUploadStatus = useUploadStatus()
   const nav = useNavigate()
   const [sp] = useSearchParams()
   const base = useLocation().pathname.startsWith('/admin') ? '/admin' : '/giao-vien'
@@ -39,22 +43,39 @@ export default function ImportPage() {
   const [onlyCheck, setOnlyCheck] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [meta, setMeta] = useState({ title: 'Đề thi mới', durationMin: 30, scale: 250 as 250 | 100 | 0, passMark: 200, maxPlays: 2 })
-  const [target, setTarget] = useState({ courseId: '', lessonId: '', topicId: '' })
+  const [courseId, setCourseId] = useState(() => sp.get('khoa') ?? '')
+  const [placement, setPlacement] = useState<ExamPlacement>({})
+  const keepLinkedPlacement = useRef(true)
+  const importIds = useRef(new Map<string, string>())
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const outlines = useAsync(async () => {
-    const cs = await api.teacher.courses()
-    return Promise.all(cs.map(c => api.teacher.outline(c.id)))
-  })
+  const courses = useAsync(() => api.teacher.courses())
+  const linkedTopic = sp.get('chu-de')
+  const linkedCourse = sp.get('khoa')
+  const legacy = useAsync(async () => {
+    if (!linkedTopic || linkedCourse || !courses.data) return undefined
+    const outlines = await Promise.all(courses.data.map(c => api.teacher.outline(c.id)))
+    for (const outline of outlines) {
+      const lesson = outline.lessons.find(l => l.topics.some(t => t.id === linkedTopic))
+      if (lesson) return { courseId: outline.course.id, lessonId: lesson.id }
+    }
+  }, [linkedTopic, linkedCourse, courses.data])
+  const outline = useAsync(() => courseId ? api.teacher.outline(courseId) : Promise.resolve(undefined), [courseId])
+  const course = outline.data?.course.id === courseId ? outline.data : undefined
+  const program = course && courseCategory(course.course)
   useEffect(() => {
-    if (!outlines.data || target.courseId) return
-    const want = sp.get('chu-de')
-    for (const o of outlines.data) for (const l of o.lessons) for (const t of l.topics) if (t.id === want) { setTarget({ courseId: o.course.id, lessonId: l.id, topicId: t.id }); return }
-    const o = outlines.data[0]
-    if (o) setTarget({ courseId: o.course.id, lessonId: o.lessons[0]?.id || '', topicId: o.lessons[0]?.topics.find(t => t.kind === 'exam')?.id || 'new' })
-  }, [outlines.data, sp, target.courseId])
-  const course: CourseOutline | undefined = outlines.data?.find(o => o.course.id === target.courseId)
-  const lesson = course?.lessons.find(l => l.id === target.lessonId)
+    if (!keepLinkedPlacement.current || !linkedTopic) return
+    if (!linkedCourse && !courseId && legacy.data) {
+      setCourseId(legacy.data.courseId)
+      setPlacement({ lessonId: legacy.data.lessonId, topicId: linkedTopic })
+      keepLinkedPlacement.current = false
+    }
+    if (course && courseId === linkedCourse) {
+      const lesson = course.lessons.find(l => l.topics.some(t => t.id === linkedTopic))
+      if (lesson) setPlacement({ lessonId: lesson.id, topicId: linkedTopic })
+      keepLinkedPlacement.current = false
+    }
+  }, [course, courseId, legacy.data, linkedCourse, linkedTopic])
 
   async function analyse() {
     setBusy(true)
@@ -82,12 +103,15 @@ export default function ImportPage() {
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
 
-  const setRow = (id: string, patch: Partial<Row>) => setRows(rs => rs.map(r => (r.id === id ? { ...r, ...patch, confidence: nextConfidence({ ...r, ...patch }) } : r)))
+  const setRow = (id: string, patch: Partial<Row> | ((r: Row) => Partial<Row>)) => setRows(current => current.map(row => {
+    if (row.id !== id) return row
+    const next = { ...row, ...(typeof patch === 'function' ? patch(row) : patch) }
+    return { ...next, confidence: nextConfidence(next) }
+  }))
   async function pasteImage(id: string, e: React.ClipboardEvent) {
-    const file = [...e.clipboardData.files].find(f => f.type.startsWith('image/'))
+    const file = pastedImage(e)
     if (!file) return
-    e.preventDefault()
-    try { const { url } = await api.files.upload(file); setRow(id, { imageUrl: url }); toast('Đã thêm hình') } catch (ex) { toast(errMsg(ex), 'err') }
+    try { const { url } = await withUploadStatus(() => api.files.upload(file)); setRow(id, { imageUrl: url }); toast('Đã thêm hình') } catch (ex) { toast(errMsg(ex), 'err') }
   }
   const visible = onlyCheck ? rows.filter(r => r.confidence !== 'ok') : rows
   const problems = rows.filter(r => r.confidence !== 'ok').length
@@ -95,21 +119,19 @@ export default function ImportPage() {
 
   async function publish(preview: boolean) {
     if (problems) { toast(`Còn ${problems} câu thiếu đáp án, lựa chọn hoặc hình — sửa ở bước 2 trước khi xuất bản.`, 'err'); setStep(1); setOnlyCheck(true); return }
-    if (!target.courseId || !target.lessonId) { toast('Chọn khoá học và bài học để gắn đề.', 'err'); return }
+    if (!course) { toast('Chọn khóa học để gắn đề.', 'err'); return }
     setBusy(true)
     try {
-      let topicId = target.topicId
-      if (!topicId || topicId === 'new') topicId = (await api.teacher.saveTopic({ lessonId: target.lessonId, kind: 'exam', title: 'Đề thi' })).id
-      const item = await api.teacher.saveItem({ topicId, type: 'exam', title: meta.title })
-      const exam = await api.teacher.exam(item.examId!)
+      const id = importIds.current.get(courseId) ?? uid('ex-')
+      importIds.current.set(courseId, id)
       const source: ExamSource = src === 'form' ? 'google_form' : src === 'pdf' ? 'pdf' : 'manual'
-      await api.teacher.saveExam({
-        ...exam, title: meta.title, durationMin: meta.durationMin, scale: meta.scale, passMark: meta.passMark, maxPlays: meta.maxPlays,
-        source, sourceRef: src === 'form' ? formUrl : file?.name, published: true,
+      const target = program === 'jft' ? { category: placement.category ?? null } : program === 'tokutei' ? {} : placement
+      const exam = await api.teacher.createExam(courseId, target, {
+        ...meta, id, sections: JFT_SECTIONS, source, sourceRef: src === 'form' ? formUrl : file?.name, published: true,
         questions: rows.map(({ confidence: _c, page: _p, id, ...q }) => ({ ...q, id })),
       })
-      toast('Đã xuất bản đề thi vào bài học')
-      nav(preview ? `/giao-vien/xem-truoc/${exam.id}` : `${base}/de-thi/${exam.id}`)
+      toast('Đã xuất bản đề thi')
+      nav(preview ? `/giao-vien/xem-truoc/${exam.id}` : `${base}/de-thi/${exam.id}?khoa=${encodeURIComponent(courseId)}`)
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
 
@@ -117,6 +139,23 @@ export default function ImportPage() {
   return (
     <div className="px-5 pb-12 pt-6 sm:px-7">
       <PageHead title="Import đề thi" sub="Tải PDF, dán link Google Form hoặc dán văn bản — hệ thống tách câu hỏi, đáp án A–D và chuyển sang giao diện thi JFT." />
+      <div className="mt-4 max-w-md">
+        {courses.error && <ErrorBox error={courses.error} onRetry={courses.reload} />}
+        {legacy.error && !courseId && <ErrorBox error={legacy.error} onRetry={legacy.reload} />}
+        <Field label="Khóa học nhận đề">{id => <Select id={id} value={courseId} disabled={courses.loading || busy} onChange={e => {
+          keepLinkedPlacement.current = false
+          setCourseId(e.target.value)
+          setPlacement({})
+        }}>
+          <option value="">Chọn khóa học</option>
+          {Object.entries(COURSE_CATEGORIES).map(([key, label]) => {
+            const group = courses.data?.filter(c => courseCategory(c) === key)
+            return group?.length ? <optgroup key={key} label={label}>
+              {group.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+            </optgroup> : null
+          })}
+        </Select>}</Field>
+      </div>
       <ol className="my-5 flex flex-wrap gap-2.5">
         {steps.map((s, i) => (
           <li key={s}><button disabled={i > 0 && !rows.length} onClick={() => setStep(i)} className={cx('flex items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-semibold disabled:opacity-50', i === step ? 'bg-ink text-white' : 'bg-white text-ink-2')}>
@@ -165,6 +204,7 @@ export default function ImportPage() {
             <Button size="sm" variant={onlyCheck ? 'dark' : 'secondary'} onClick={() => setOnlyCheck(!onlyCheck)}>Chỉ hiện câu cần kiểm tra</Button>
             <Button size="sm" variant="outline" icon="plus" onClick={() => { const r: Row = { id: uid('q-'), text: '', options: ['', '', '', ''], answer: -1, section: 0, confidence: 'check' }; setRows([...rows, r]); setEditing(r.id) }}>Thêm câu</Button>
           </div>
+          {editing && <p className="mt-2 text-xs text-ink-2">Bôi đen chữ rồi chọn B, I hoặc U. Ghi cách đọc phía trên chữ Hán bằng cú pháp <code className="rounded bg-cream px-1">{furiganaExample}</code>. Dán ảnh vào ô lựa chọn bằng Ctrl+V hoặc Cmd+V.</p>}
           {warnings.length > 0 && <ul className="mt-3 flex flex-col gap-1 rounded-2xl bg-warn-bg px-4 py-3 text-sm text-warn-ink">{warnings.map(w => <li key={w}>• {w}</li>)}</ul>}
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[820px] border-collapse text-[13px]">
@@ -178,14 +218,30 @@ export default function ImportPage() {
                       <td className="max-w-[420px] px-1.5 py-2.5">
                         {editing === r.id ? (
                           <div className="flex flex-col gap-2">
-                            <Textarea value={r.text} onChange={e => setRow(r.id, { text: e.target.value })} onPaste={e => pasteImage(r.id, e)} className="min-h-16 font-jp text-sm" aria-label="Nội dung câu hỏi" />
-                            <div className="grid grid-cols-2 gap-1.5">{r.options.map((o, oi) => <Input key={oi} value={o} onChange={e => { const ops = [...r.options] as Row['options']; ops[oi] = e.target.value; setRow(r.id, { options: ops }) }} className="py-2 font-jp text-sm" placeholder={oi < 2 ? 'ABCD'[oi] : `${'ABCD'[oi]} (có thể trống)`} aria-label={`Lựa chọn ${'ABCD'[oi]}`} />)}</div>
+                            <QuestionInstructionInput value={r.instruction} format={r.instructionFormat} onChange={patch => setRow(r.id, patch)} />
+                            <FormattedQuestionInput multiline label="Nội dung câu hỏi" value={r.text} format={r.textFormat}
+                              onChange={(text, format) => setRow(r.id, { text, textFormat: format.length ? format : undefined })}
+                              onPaste={e => pasteImage(r.id, e)} />
+                            <div className="grid grid-cols-2 gap-2">
+                              {r.options.map((_, oi) => (
+                                <QuestionOptionEditor key={oi} question={r} index={oi} onChange={patch => setRow(r.id, patch)} />
+                              ))}
+                            </div>
                             <Button size="sm" variant="dark" className="self-start" onClick={() => setEditing(null)}>Xong</Button>
                           </div>
                         ) : (
                           <button className="text-left" onClick={() => setEditing(r.id)}>
-                            <div className="font-jp font-medium">{r.text ? <Furigana text={r.text} show={false} /> : <i className={r.imageUrl ? 'text-ink-3' : 'text-cta-deep'}>{r.imageUrl ? '(Không có nội dung — câu hỏi bằng hình)' : '(Không có nội dung — cần thêm hình)'}</i>}</div>
-                            <div className="mt-0.5 font-jp text-xs text-ink-2">{r.options.map((o, oi) => (o.trim() || oi < 2 ? `${'ABCD'[oi]}. ${o || '—'}` : '')).filter(Boolean).join('   ')}</div>
+                            {r.instruction?.trim() && <div className="mb-1 font-jp text-xs text-ink-2"><Lines text={r.instruction} format={r.instructionFormat} /></div>}
+                            <div className="font-jp font-medium">{r.text ? <Lines text={r.text} format={r.textFormat} /> : <i className={r.imageUrl ? 'text-ink-3' : 'text-cta-deep'}>{r.imageUrl ? '(Không có nội dung — câu hỏi bằng hình)' : '(Không có nội dung — cần thêm hình)'}</i>}</div>
+                            <div className="mt-0.5 flex flex-wrap gap-x-3 font-jp text-xs text-ink-2">
+                              {r.options.map((option, oi) => (optionFilled(r, oi) || oi < 2) && (
+                                <span key={oi} className="inline-flex items-center gap-1">
+                                  {'ABCD'[oi]}.
+                                  {r.optionImageUrls?.[oi] && <img loading="lazy" src={r.optionImageUrls[oi]} alt={`Ảnh lựa chọn ${'ABCD'[oi]}`} className="max-h-10 max-w-16 rounded object-contain" />}
+                                  <span><Furigana text={option || (r.optionImageUrls?.[oi] ? '' : '—')} format={r.optionFormats?.[oi]} /></span>
+                                </span>
+                              ))}
+                            </div>
                             <span className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-sky"><Icon name="edit" size={11} />Sửa</span>
                           </button>
                         )}
@@ -199,8 +255,9 @@ export default function ImportPage() {
                           ) : <UploadButton small accept="image/*" label="Thêm hình" onUploaded={url => setRow(r.id, { imageUrl: url })} />}
                           {editing === r.id && !r.imageUrl && <span className="text-[11px] text-ink-3">hoặc dán ảnh (Ctrl+V) vào ô câu hỏi</span>}
                         </div>
+                        <div className="mt-2"><QuestionAudioUpload src={r.audioUrl} onChange={audioUrl => setRow(r.id, { audioUrl })} /></div>
                       </td>
-                      <td className="px-1.5 py-2.5"><div className="flex gap-1">{['A', 'B', 'C', 'D'].map((k, oi) => (oi >= 2 && !r.options[oi].trim() ? null : <button key={k} onClick={() => setRow(r.id, { answer: oi })} aria-pressed={r.answer === oi} className={cx('size-7 rounded-lg text-xs font-bold', r.answer === oi ? 'bg-ok text-white' : 'border border-line bg-white text-ink-2')}>{k}</button>))}</div></td>
+                      <td className="px-1.5 py-2.5"><div className="flex gap-1">{['A', 'B', 'C', 'D'].map((k, oi) => (oi >= 2 && !optionFilled(r, oi) ? null : <button key={k} onClick={() => setRow(r.id, { answer: oi })} aria-pressed={r.answer === oi} className={cx('size-7 rounded-lg text-xs font-bold', r.answer === oi ? 'bg-ok text-white' : 'border border-line bg-white text-ink-2')}>{k}</button>))}</div></td>
                       <td className="px-1.5 py-2.5"><Select aria-label="Phần thi" value={r.section ?? 0} onChange={e => setRow(r.id, { section: Number(e.target.value) })} className="w-auto py-1.5 font-jp text-xs">{JFT_SECTIONS.map((s, si) => <option key={si} value={si}>{s.jp}</option>)}</Select></td>
                       <td className="px-1.5 py-2.5">{r.confidence === 'ok' ? <Badge tone="green">OK</Badge> : contentProblem(r) ? <Badge tone="red">Cần hình</Badge> : r.confidence === 'missing_answer' ? <Badge tone="amber">Thiếu đáp án</Badge> : <Badge tone="amber">Cần kiểm tra</Badge>}</td>
                       <td className="px-1.5 py-2.5"><button aria-label={`Xoá câu ${n}`} onClick={() => setRows(rows.filter(x => x.id !== r.id))} className="rounded p-1 text-ink-3 hover:bg-blush hover:text-cta"><Icon name="trash" size={15} /></button></td>
@@ -225,12 +282,14 @@ export default function ImportPage() {
               <Field label="Điểm đạt">{id => <Input id={id} type="number" min={0} value={meta.passMark} onChange={e => setMeta({ ...meta, passMark: Number(e.target.value) || 0 })} />}</Field>
               <Field label="Số lượt nghe mỗi audio (chế độ thi)">{id => <Input id={id} type="number" min={1} max={5} value={meta.maxPlays} onChange={e => setMeta({ ...meta, maxPlays: Number(e.target.value) || 1 })} />}</Field>
             </div>
-            <b className="mt-7 block text-base">Gắn vào bài học</b>
-            <div className="mt-3 grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]">
-              <Field label="Khoá học">{id => <Select id={id} value={target.courseId} onChange={e => { const o = outlines.data!.find(x => x.course.id === e.target.value)!; setTarget({ courseId: o.course.id, lessonId: o.lessons[0]?.id || '', topicId: 'new' }) }}>{outlines.data?.map(o => <option key={o.course.id} value={o.course.id}>{o.course.title}</option>)}</Select>}</Field>
-              <Field label="Bài học">{id => <Select id={id} value={target.lessonId} onChange={e => setTarget({ ...target, lessonId: e.target.value, topicId: course?.lessons.find(l => l.id === e.target.value)?.topics.find(t => t.kind === 'exam')?.id || 'new' })}>{course?.lessons.map(l => <option key={l.id} value={l.id}>Bài {l.order} · {l.title}</option>)}</Select>}</Field>
-              <Field label="Chủ đề">{id => <Select id={id} value={target.topicId} onChange={e => setTarget({ ...target, topicId: e.target.value })}><option value="new">+ Tạo chủ đề "Đề thi" mới</option>{lesson?.topics.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</Select>}</Field>
-            </div>
+            <b className="mt-7 block text-base">Vị trí đề thi (không bắt buộc)</b>
+            {courseId && outline.error && <ErrorBox error={outline.error} onRetry={outline.reload} />}
+            {courseId && outline.loading && <p role="status" className="mt-2 text-sm text-ink-2">Đang tải khóa học…</p>}
+            {course && !outline.loading && <fieldset disabled={busy} className="mt-3 min-w-0">
+              {program === 'jft' ? <ExamCategoryField value={placement.category} onChange={category => setPlacement({ category })} />
+                : program === 'tokutei' ? <p className="text-sm text-ink-2">Đề mô phỏng · {course.course.title}</p>
+                : <ExamPlacementFields lessons={course.lessons} placement={placement} onChange={setPlacement} />}
+            </fieldset>}
           </div>
           <aside className="min-w-0 flex-[1_1_300px] rounded-[22px] bg-white p-6">
             <b className="text-base">Tóm tắt</b>
@@ -239,8 +298,8 @@ export default function ImportPage() {
               <div className="flex justify-between border-t border-line pt-2.5"><span>Thời gian · Thang điểm</span><b>{meta.durationMin} phút · {meta.scale || 'số câu'}</b></div>
               {problems > 0 && <p className="rounded-xl bg-warn-bg px-3 py-2 text-warn-ink">Còn {problems} câu cần sửa trước khi xuất bản.</p>}
             </div>
-            <Button size="lg" loading={busy} className="mt-5 w-full" onClick={() => publish(true)}>Xuất bản & làm thử</Button>
-            <Button variant="secondary" loading={busy} className="mt-2.5 w-full" onClick={() => publish(false)}>Xuất bản & mở trình soạn đề</Button>
+            <Button size="lg" loading={busy} disabled={!course || outline.loading || !!outline.error} className="mt-5 w-full" onClick={() => publish(true)}>Xuất bản & làm thử</Button>
+            <Button variant="secondary" loading={busy} disabled={!course || outline.loading || !!outline.error} className="mt-2.5 w-full" onClick={() => publish(false)}>Xuất bản & mở trình soạn đề</Button>
             <p className="mt-3 text-xs leading-relaxed text-ink-2">Đề hiện trong chủ đề đã chọn. Học viên làm xong thấy điểm và đáp án ngay.</p>
           </aside>
         </div>
@@ -250,8 +309,8 @@ export default function ImportPage() {
 }
 
 function nextConfidence(r: Row): Row['confidence'] {
-  if (optionProblem(r.options) || contentProblem(r)) return 'check'
+  if (optionProblem(r) || contentProblem(r)) return 'check'
   if (r.answer < 0) return 'missing_answer'
-  if (optionProblem(r.options, r.answer)) return 'check'
+  if (optionProblem(r, r.answer)) return 'check'
   return 'ok'
 }

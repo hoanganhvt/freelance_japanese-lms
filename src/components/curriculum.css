@@ -1,0 +1,130 @@
+.curriculum-wrap {
+  width: min(100%, 1284px);
+  margin-inline: auto;
+  padding: 1.5rem clamp(1rem, 3vw, 2rem) 5rem;
+}
+
+.curriculum-blue { --accent: #2666cf; --wash: #eaf1fc; --edge: #b9d0ff; }
+.curriculum-violet { --accent: #7343d6; --wash: #f2edfc; --edge: #d6c5ff; }
+.curriculum-rose { --accent: #c63660; --wash: #fbedf1; --edge: #f6baca; }
+.curriculum-green { --accent: #477f19; --wash: #eef6e7; --edge: #bfdba5; }
+.curriculum-teal { --accent: #087f73; --wash: #e5f4f2; --edge: #a7d9d3; }
+.curriculum-amber { --accent: #a85b07; --wash: #fcf2e3; --edge: #f2ce9b; }
+
+.curriculum-hero, .curriculum-card, .curriculum-row {
+  background: linear-gradient(115deg, var(--wash), #fdfdfd);
+  border: 1px solid var(--edge);
+  border-radius: .8rem;
+}
+
+.curriculum-hero {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(1.25rem, 3.3vw, 2.5rem);
+}
+
+.curriculum-hero-mark, .curriculum-watermark {
+  position: absolute;
+  right: -.6rem;
+  bottom: -.7rem;
+  color: var(--accent);
+  opacity: .09;
+  pointer-events: none;
+}
+
+.curriculum-hero-mark { bottom: -4.8rem; right: -1.5rem; max-width: 46%; }
+.curriculum-accent, .curriculum-link { color: var(--accent, #2666cf); }
+.curriculum-link:hover { text-decoration: underline; }
+
+.curriculum-card {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  height: 100%;
+  min-height: 13.25rem;
+  flex-direction: column;
+  align-items: flex-start;
+  overflow: hidden;
+  padding: 1.25rem;
+}
+
+.curriculum-card .curriculum-watermark { z-index: -1; }
+.curriculum-icon {
+  display: grid;
+  width: 3.45rem;
+  height: 3.45rem;
+  place-items: center;
+  flex-shrink: 0;
+  color: white;
+  background: var(--accent);
+  border-radius: .7rem;
+  box-shadow: 0 2px 4px #0002;
+  --curriculum-icon: var(--accent);
+}
+
+.curriculum-title { font-size: clamp(1.8rem, 4vw, 2.4rem); font-weight: 700; line-height: 1.2; letter-spacing: -.035em; }
+.curriculum-tokutei-head { display: flex; align-items: start; justify-content: space-between; gap: 1.5rem; }
+.curriculum-course-mark { display: none; }
+
+.curriculum-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-top: 2rem; }
+.curriculum-section {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 6rem;
+  padding: .7rem;
+  border-radius: .8rem;
+  border: 1px dashed #dfdbd6;
+  background: #f7f6f4;
+}
+.curriculum-section .curriculum-icon { width: 2.55rem; height: 2.55rem; background: white; color: #6c6862; box-shadow: none; }
+.curriculum-section[aria-current] { border: 1px solid var(--accent); color: var(--accent); background: linear-gradient(115deg, var(--wash), white); }
+.curriculum-section[aria-current] .curriculum-icon { background: var(--accent); color: white; }
+
+.curriculum-row {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  min-height: 4.5rem;
+  padding: .8rem clamp(.8rem, 3vw, 1.6rem);
+  font-size: clamp(1rem, 2vw, 1.25rem);
+  font-weight: 600;
+}
+.curriculum-lock {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: .3rem;
+  border: 1px solid var(--edge);
+  border-radius: .35rem;
+  padding: .13rem .4rem;
+  background: var(--wash);
+  color: var(--accent);
+  font-size: .8rem;
+  font-weight: 500;
+}
+.curriculum-card:hover, .curriculum-row:hover, a.curriculum-section:hover { border-color: var(--accent); }
+.curriculum-stat { border-style: solid; }
+.curriculum-card:focus-visible, .curriculum-row:focus-visible, .curriculum-section:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (min-width: 640px) {
+  .curriculum-sections { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 960px) {
+  .curriculum-course-mark {
+    display: grid;
+    width: 16rem;
+    height: 10.25rem;
+    place-items: center;
+    flex-shrink: 0;
+    margin-top: .9rem;
+    border-radius: 50%;
+    background: var(--wash);
+  }
+  .curriculum-course-mark .curriculum-icon { width: 7.35rem; height: 7.35rem; border-radius: 1.8rem; box-shadow: none; }
+  .curriculum-sections { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .9rem; margin-top: 3.25rem; }
+  .curriculum-sections-student { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .curriculum-section { min-height: 7.75rem; padding: 1.15rem; font-size: 1.2rem; gap: .85rem; }
+  .curriculum-section .curriculum-icon { width: 3.05rem; height: 3.05rem; }
+}

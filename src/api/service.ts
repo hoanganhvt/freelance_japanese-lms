@@ -1,11 +1,15 @@
 import type { Api } from './contract'
 import { ApiError } from './contract'
 import type {
-  Attempt, Course, CourseOutline, CourseSummary, Enrollment, Exam, ID, ImportResult, Item, LessonTree, LessonView,
-  Feedback, News, PracticeProgress, ProgressRow, PublicReview, Quiz, Review, User,
+  Attempt, Course, CourseOutline, CourseSummary, Enrollment, Exam, ExamPlacement, ID, ImportResult, Item, Lesson, LessonTree, LessonView,
+  Feedback, News, PracticeProgress, ProgressRow, PublicReview, Quiz, Review, Topic, User,
 } from './types'
 import type { DB } from './state'
-import { JFT_SECTIONS, contentProblem, optionProblem, addMonths, daysLeft, enrollmentStatus, genPassword, memoFor, scoreFor, slugify, uid } from '../lib/utils'
+import { JFT_SECTIONS, contentProblem, optionFilled, optionProblem, addMonths, daysLeft, enrollmentStatus, genPassword, memoFor, scoreFor, slugify, uid, youtubeId } from '../lib/utils'
+import { DEFAULT_EXAM_FOLDER_TITLE, PRACTICE_TOPIC_TITLES, hasPracticeTopic, isDefaultExamFolder } from '../lib/courseExams'
+import { courseCategory } from '../lib/courseCatalog'
+import { webResourceUrl } from '../lib/tokutei'
+import { QUIZ_QUESTION_LIMIT } from '../lib/practiceQuiz'
 
 
 interface Services {
@@ -58,27 +62,86 @@ export function createApi(db: DB, services: Services): Api {
   })
   const OPTIONAL_REVIEW = ['courseId', 'avatarUrl', 'highlight', 'tag', 'result', 'cohort', 'courseLabel', 'videoUrl'] as const
 
-  function summary(c: Course): CourseSummary {
-    const ls = db.lessons.filter(l => l.courseId === c.id)
-    const tids = new Set(db.topics.filter(t => ls.some(l => l.id === t.lessonId)).map(t => t.id))
-    const its = db.items.filter(i => tids.has(i.topicId))
-    const quizQ = its.filter(i => i.quizId).reduce((s, i) => s + (db.quizzes.find(q => q.id === i.quizId)?.questions.length || 0), 0)
-    const examIds = new Set(its.filter(i => i.examId).map(i => i.examId))
-    const examQ = [...examIds].reduce((s, id) => s + (db.exams.find(e => e.id === id)?.questions.length || 0), 0)
-    return { ...c, lessonCount: ls.length, examCount: examIds.size, questionCount: quizQ + examQ }
+  function visibleItem(item: Item) {
+    return item.type !== 'exam' || db.exams.some(exam => exam.id === item.examId && exam.published)
   }
 
-  function tree(lessonId: ID): LessonTree {
-    const l = db.lessons.find(x => x.id === lessonId) || fail('Không tìm thấy bài học', 404)
+  function summary(c: Course, learnerView = false): CourseSummary {
+    const ls = db.lessons.filter(l => l.courseId === c.id)
+    const topics = new Map(db.topics.filter(t => ls.some(l => l.id === t.lessonId)).map(t => [t.id, t]))
+    const its = db.items.filter(i => topics.has(i.topicId) && (!learnerView || visibleItem(i)))
+    const quizQ = its.filter(i => i.quizId).reduce((s, i) => s + (db.quizzes.find(q => q.id === i.quizId)?.questions.length || 0), 0)
+    const examIds = new Set(its.filter(i => i.examId).map(i => i.examId))
+    const freeLessons = new Set(ls.filter(l => l.isFree).map(l => l.id))
+    const freeTopics = new Set(db.topics.filter(t => freeLessons.has(t.lessonId)).map(t => t.id))
+    const freeExams = new Set(its.filter(i => i.examId && freeTopics.has(i.topicId)).map(i => i.examId))
+    const examQ = [...examIds].reduce((s, id) => s + (db.exams.find(e => e.id === id)?.questions.length || 0), 0)
+    const tokutei = courseCategory(c) === 'tokutei'
+    const contentLessons = new Set(its.filter(i => i.type !== 'exam').map(i => topics.get(i.topicId)?.lessonId))
     return {
-      ...l,
-      topics: db.topics.filter(t => t.lessonId === lessonId).sort(byOrder).map(t => ({ ...t, items: db.items.filter(i => i.topicId === t.id).sort(byOrder) })),
+      ...c, lessonCount: tokutei ? contentLessons.size : ls.length, examCount: examIds.size,
+      premiumExamCount: examIds.size - freeExams.size, questionCount: quizQ + examQ,
+      ...(tokutei && {
+        videoCount: its.filter(i => i.type === 'video' && i.youtubeUrl && youtubeId(i.youtubeUrl)).length,
+        vocabularyCount: its.filter(i => i.type === 'quiz' && (i.vocabulary ?? topics.get(i.topicId)?.kind === 'vocab')).length,
+      }),
     }
   }
 
-  function outline(courseId: ID): CourseOutline {
+  function tree(lessonId: ID, learnerView: boolean): LessonTree {
+    const l = db.lessons.find(x => x.id === lessonId) || fail('Không tìm thấy bài học', 404)
+    return {
+      ...l,
+      topics: db.topics.filter(t => t.lessonId === lessonId).sort(byOrder).map(t => ({ ...t, items: db.items.filter(i => i.topicId === t.id && (!learnerView || visibleItem(i))).sort(byOrder) })),
+    }
+  }
+
+  function outline(courseId: ID, learnerView = false): CourseOutline {
     const c = courseById(courseId) || fail('Không tìm thấy khoá học', 404)
-    return { course: summary(c), lessons: db.lessons.filter(l => l.courseId === courseId).sort(byOrder).map(l => tree(l.id)) }
+    const lessons = db.lessons.filter(l => l.courseId === courseId).sort(byOrder).map(l => tree(l.id, learnerView))
+    const resources = courseCategory(c) === 'tokutei'
+      ? db.resources.filter(r => r.courseId === courseId).sort((a, b) => a.title.localeCompare(b.title, 'vi'))
+      : undefined
+    return { course: summary(c, learnerView), lessons, resources }
+  }
+
+  function appendLesson(courseId: ID, title: string): Lesson {
+    const lesson: Lesson = { id: uid('l-'), courseId, order: db.lessons.filter(l => l.courseId === courseId).length + 1, title, isFree: false }
+    db.lessons.push(lesson)
+    return lesson
+  }
+
+  function appendTopic(lessonId: ID, kind: Topic['kind'], title: string): Topic {
+    const topic = { id: uid('t-'), lessonId, order: db.topics.filter(t => t.lessonId === lessonId).length + 1, kind, title }
+    db.topics.push(topic)
+    return topic
+  }
+
+  function defaultExamFolder(lessonId: ID) {
+    return db.topics.filter(topic => topic.lessonId === lessonId && isDefaultExamFolder(topic)).sort(byOrder)[0]
+  }
+
+  function examTopic(courseId: ID, placement: ExamPlacement) {
+    if (placement.topicId && placement.topicKind) fail('Chỉ chọn một chủ đề.')
+    const topic = placement.topicId ? db.topics.find(t => t.id === placement.topicId) || fail('Không tìm thấy chủ đề', 404) : undefined
+    const lessonId = placement.lessonId ?? topic?.lessonId
+    const lessons = db.lessons.filter(l => l.courseId === courseId)
+    const lesson = lessonId
+      ? lessons.find(l => l.id === lessonId) || fail('Không tìm thấy bài học trong khóa này', 404)
+      : lessons.sort(byOrder)[0] ?? appendLesson(courseId, 'Bài học mới')
+    if (topic) {
+      if (topic.lessonId !== lesson.id) fail('Chủ đề không thuộc bài học đã chọn.', 400)
+      return topic
+    }
+    const kind = placement.topicKind
+    if (!kind) return defaultExamFolder(lesson.id) ?? appendTopic(lesson.id, 'exam', DEFAULT_EXAM_FOLDER_TITLE)
+    return db.topics.filter(t => t.lessonId === lesson.id && t.kind === kind).sort(byOrder)[0]
+      ?? appendTopic(lesson.id, kind, PRACTICE_TOPIC_TITLES[kind])
+  }
+
+  function validateExam(exam: Omit<Exam, 'courseId'>) {
+    if (exam.published && exam.questions.length === 0) fail('Thêm ít nhất một câu hỏi trước khi hiển thị đề.')
+    exam.questions.forEach((q, i) => { if (q.answer < 0 || q.answer > 3) fail(`Câu ${i + 1}: chưa chọn đáp án đúng.`); const bad = optionProblem(q, q.answer) || contentProblem(q); if (bad) fail(`Câu ${i + 1}: ${bad}.`) })
   }
 
   function quizIdsOfLesson(lessonId: ID): ID[] {
@@ -110,10 +173,15 @@ export function createApi(db: DB, services: Services): Api {
   }
 
   function buildLessonView(userId: ID | null, courseId: ID, lessonId: ID | undefined, access: 'full' | 'trial'): LessonView {
-    const o = outline(courseId)
+    const o = outline(courseId, true)
+    const tokuteiLessons = courseCategory(o.course) === 'tokutei'
+      ? o.lessons.map(l => ({ ...l, topics: l.topics.map(t => ({ ...t, items: t.items.filter(i => i.type !== 'exam') })).filter(t => t.items.length) }))
+        .filter(l => l.topics.length)
+      : undefined
+    const learning = tokuteiLessons ?? o.lessons
     const target = lessonId
-      ? o.lessons.find(l => l.id === lessonId) || fail('Không tìm thấy bài học', 404)
-      : access === 'trial' ? o.lessons.find(l => l.isFree) || fail('Khoá học chưa có bài học thử', 404) : o.lessons[0] || fail('Khoá học chưa có bài học', 404)
+      ? learning.find(l => l.id === lessonId) ?? o.lessons.find(l => l.id === lessonId) ?? fail('Không tìm thấy bài học', 404)
+      : access === 'trial' ? learning.find(l => l.isFree) || fail('Khoá học chưa có bài học thử', 404) : learning[0] || fail('Khoá học chưa có bài học', 404)
     if (access === 'trial' && !target.isFree) fail('Bài học này chỉ dành cho học viên đã đăng ký.', 403)
     const qids = target.topics.flatMap(t => t.items).filter(i => i.quizId).map(i => i.quizId!)
     const quizzes: Record<ID, Quiz> = {}
@@ -122,7 +190,7 @@ export function createApi(db: DB, services: Services): Api {
     return {
       course: o.course,
       lesson: target,
-      lessons: o.lessons.map(l => ({ id: l.id, courseId: l.courseId, order: l.order, title: l.title, isFree: l.isFree, percent: userId && access === 'full' ? percentOf(userId, quizIdsOfLesson(l.id)) : 0, locked: access === 'trial' && !l.isFree })),
+      lessons: learning.map(l => ({ id: l.id, courseId: l.courseId, order: l.order, title: l.title, isFree: l.isFree, percent: userId && access === 'full' ? percentOf(userId, quizIdsOfLesson(l.id)) : 0, locked: access === 'trial' && !l.isFree })),
       quizzes,
       progress: userId && access === 'full' ? db.progress[userId] || {} : {},
       watched: userId && access === 'full' ? db.watched[userId] || {} : {},
@@ -134,11 +202,7 @@ export function createApi(db: DB, services: Services): Api {
   function canOpenExam(userId: ID, exam: Exam): boolean {
     if (!courseById(exam.courseId)) return false
     if (activeEnrollment(userId, exam.courseId)) return true
-    // Đề nằm trong bài học thử miễn phí
-    const it = db.items.find(i => i.examId === exam.id)
-    const t = it && db.topics.find(x => x.id === it.topicId)
-    const l = t && db.lessons.find(x => x.id === t.lessonId)
-    return !!l?.isFree && !!courseById(l.courseId)?.published
+    return db.items.some(item => item.type === 'exam' && item.examId === exam.id && canAccessItem(userId, item))
   }
 
   function canAccessItem(userId: ID, item: Item) {
@@ -249,13 +313,13 @@ export function createApi(db: DB, services: Services): Api {
 
     pub: {
       async settings() { return wait(db.settings, 40) },
-      async courses() { return wait(courses().filter(c => c.published).map(summary)) },
+      async courses() { return wait(courses().filter(c => c.published).map(c => summary(c, true))) },
       async course(slug) {
         const c = courses().find(x => x.slug === slug && x.published) || fail('Không tìm thấy khoá học', 404)
-        const result = outline(c.id)
+        const result = outline(c.id, true)
         for (const lesson of result.lessons) {
           for (const topic of lesson.topics) {
-            topic.items = topic.items.map(({ id, topicId, order, type, title }) => ({ id, topicId, order, type, title }))
+            topic.items = topic.items.map(({ id, topicId, order, type, title, examId, examCategory }) => ({ id, topicId, order, type, title, examId, examCategory }))
           }
         }
         return wait(result)
@@ -305,9 +369,12 @@ export function createApi(db: DB, services: Services): Api {
         const latestPerCourse = new Map<ID, Enrollment>()
         mine.forEach(e => { const cur = latestPerCourse.get(e.courseId); if (!cur || e.endDate > cur.endDate) latestPerCourse.set(e.courseId, e) })
         const list = [...latestPerCourse.values()].map(e => {
-          const o = outline(e.courseId)
-          const allQ = o.lessons.flatMap(l => quizIdsOfLesson(l.id))
-          const next = o.lessons.find(l => percentOf(u.id, quizIdsOfLesson(l.id)) < 100) || o.lessons[0]
+          const o = outline(e.courseId, true)
+          const lessons = courseCategory(o.course) === 'tokutei'
+            ? o.lessons.filter(l => l.topics.some(t => t.items.some(i => i.type !== 'exam')))
+            : o.lessons
+          const allQ = lessons.flatMap(l => quizIdsOfLesson(l.id))
+          const next = lessons.find(l => percentOf(u.id, quizIdsOfLesson(l.id)) < 100) || lessons[0]
           return {
             course: o.course, enrollment: e, status: enrollmentStatus(e), daysLeft: daysLeft(e.endDate),
             practicePercent: percentOf(u.id, allQ), nextLesson: next ? { lessonId: next.id, title: `Bài ${next.order} · ${next.title}` } : undefined,
@@ -315,6 +382,28 @@ export function createApi(db: DB, services: Services): Api {
         })
         const rank = { active: 0, expiring: 0, expired: 1 }
         return wait(list.sort((a, b) => rank[a.status] - rank[b.status] || a.daysLeft - b.daysLeft))
+      },
+      async course(courseId) {
+        const u = need('student')
+        const c = courseById(courseId) || fail('Không tìm thấy khoá học', 404)
+        const full = !!activeEnrollment(u.id, courseId)
+        const o = outline(courseId, true)
+        const program = courseCategory(c) !== 'other'
+        if (!full && (!c.published || !o.lessons.some(l => l.isFree))) fail('Bạn chưa có quyền truy cập khoá học này.', 403)
+        return wait({
+          course: o.course,
+          resources: o.resources,
+          lessons: o.lessons.map(({ topics, ...lesson }) => {
+            const locked = !full && !lesson.isFree
+            return {
+              ...lesson,
+              locked,
+              topics: locked && !program ? [] : topics.map(({ id, kind, title, items }) => ({
+                id, kind, title, items: items.map(({ id, title, type, examId, examCategory }) => ({ id, title, type, examId, examCategory })),
+              })),
+            }
+          }),
+        })
       },
       async lesson(courseId, lessonId) {
         const u = need('student')
@@ -329,7 +418,8 @@ export function createApi(db: DB, services: Services): Api {
       async saveAnswer(quizId, questionId, choice) {
         const u = need('student')
         const qz = accessibleQuiz(u.id, quizId)
-        if (!qz.questions.some(q => q.id === questionId)) fail('Không tìm thấy câu hỏi', 404)
+        const question = qz.questions.find(q => q.id === questionId) || fail('Không tìm thấy câu hỏi', 404)
+        if (!Number.isInteger(choice) || !optionFilled(question, choice)) fail('Lựa chọn không hợp lệ.')
         const p: PracticeProgress = db.progress[u.id]?.[quizId] || { quizId, answers: {}, submitted: false, correct: 0, total: qz!.questions.length, updatedAt: '' }
         if (p.submitted) fail('Bài đã nộp. Bấm "Làm lại" để làm lại từ đầu.')
         p.answers[questionId] = choice
@@ -369,7 +459,7 @@ export function createApi(db: DB, services: Services): Api {
         const u = need('student')
         const ex = db.exams.find(e => e.id === examId && e.published) || fail('Không tìm thấy đề thi', 404)
         if (!canOpenExam(u.id, ex!)) fail('Khoá học chứa đề này chưa được kích hoạt hoặc đã hết hạn.', 403)
-        return wait({ exam: stripAnswers(ex), course: summary(courseById(ex.courseId)!) })
+        return wait({ exam: stripAnswers(ex), course: summary(courseById(ex.courseId)!, true) })
       },
       async checkAnswer(examId, questionId, choice) {
         const u = need('student')
@@ -424,17 +514,14 @@ export function createApi(db: DB, services: Services): Api {
     },
 
     teacher: {
-      async courses() { need('teacher', 'admin'); return wait(courses().map(summary)) },
+      async courses() { need('teacher', 'admin'); return wait(courses().map(c => summary(c))) },
       async outline(courseId) { need('teacher', 'admin'); return wait(outline(courseId)) },
       async saveLesson(input) {
         need('teacher', 'admin')
         if (!courseById(input.courseId)) fail('Không tìm thấy khoá học', 404)
         let l = input.id ? db.lessons.find(x => x.id === input.id) : undefined
         if (input.id && l?.courseId !== input.courseId) fail('Không tìm thấy bài học', 404)
-        if (!l) {
-          l = { id: uid('l-'), courseId: input.courseId, order: db.lessons.filter(x => x.courseId === input.courseId).length + 1, title: input.title || 'Bài học mới', isFree: false }
-          db.lessons.push(l)
-        }
+        l ??= appendLesson(input.courseId, input.title || 'Bài học mới')
         if (input.title !== undefined) l.title = input.title
         if (input.isFree !== undefined) {
           l.isFree = input.isFree
@@ -447,9 +534,16 @@ export function createApi(db: DB, services: Services): Api {
       async deleteLesson(id) {
         need('teacher', 'admin')
         const tids = db.topics.filter(t => t.lessonId === id).map(t => t.id)
+        const l = db.lessons.find(x => x.id === id)
+        const course = l && courseById(l.courseId)
+        if (l && course && courseCategory(course) === 'tokutei' && db.items.some(i => tids.includes(i.topicId) && i.type === 'exam')) {
+          db.items = db.items.filter(i => !tids.includes(i.topicId) || i.type === 'exam')
+          l.examBank = true
+          save()
+          return wait(undefined)
+        }
         db.items = db.items.filter(i => !tids.includes(i.topicId))
         db.topics = db.topics.filter(t => t.lessonId !== id)
-        const l = db.lessons.find(x => x.id === id)
         db.lessons = db.lessons.filter(x => x.id !== id)
         if (l) reorder(db.lessons, db.lessons.filter(x => x.courseId === l.courseId).sort(byOrder).map(x => x.id))
         save()
@@ -459,16 +553,20 @@ export function createApi(db: DB, services: Services): Api {
       async saveTopic(input) {
         need('teacher', 'admin')
         if (!db.lessons.some(l => l.id === input.lessonId)) fail('Không tìm thấy bài học', 404)
-        let t = input.id ? db.topics.find(x => x.id === input.id) : undefined
-        if (input.id && t?.lessonId !== input.lessonId) fail('Không tìm thấy chủ đề', 404)
-        if (!t) {
-          t = { id: uid('t-'), lessonId: input.lessonId, order: db.topics.filter(x => x.lessonId === input.lessonId).length + 1, kind: input.kind || 'other', title: input.title || 'Chủ đề mới' }
-          db.topics.push(t)
+        const current = input.id ? db.topics.find(x => x.id === input.id) : undefined
+        if (input.id && current?.lessonId !== input.lessonId) fail('Không tìm thấy chủ đề', 404)
+        const kind = input.kind ?? current?.kind ?? 'other'
+        let title = input.title ?? current?.title ?? (kind === 'exam' ? DEFAULT_EXAM_FOLDER_TITLE : 'Chủ đề mới')
+        if (isDefaultExamFolder({ kind, title })) {
+          const existing = defaultExamFolder(input.lessonId)
+          if (existing && !current) return wait(existing)
+          if (existing && existing.id !== current?.id) fail('Bài học này đã có thư mục Chưa phân loại.', 409)
+          title = DEFAULT_EXAM_FOLDER_TITLE
         }
-        if (input.title !== undefined) t.title = input.title
-        if (input.kind !== undefined) t.kind = input.kind
+        const topic = current ?? appendTopic(input.lessonId, kind, title)
+        Object.assign(topic, { kind, title })
         save()
-        return wait(t)
+        return wait(topic)
       },
       async deleteTopic(id) {
         need('teacher', 'admin')
@@ -482,29 +580,41 @@ export function createApi(db: DB, services: Services): Api {
       async reorderTopics(lessonId, ids) { need('teacher', 'admin'); reorder(db.topics.filter(t => t.lessonId === lessonId), ids); save(); return wait(undefined, 40) },
       async saveItem(input) {
         need('teacher', 'admin')
-        if (!db.topics.some(t => t.id === input.topicId)) fail('Không tìm thấy chủ đề', 404)
         if (input.quizId && !db.quizzes.some(q => q.id === input.quizId)) fail('Không tìm thấy bài luyện tập', 404)
         if (input.examId && !db.exams.some(e => e.id === input.examId)) fail('Không tìm thấy đề thi', 404)
+        let topic = db.topics.find(t => t.id === input.topicId)
+        if (input.lessonId) {
+          if (input.id || input.topicId || input.examId || !input.type || input.type === 'exam') fail('Chọn một loại nội dung bài học.')
+          const lesson = db.lessons.find(l => l.id === input.lessonId && !l.examBank) || fail('Không tìm thấy bài học', 404)
+          const course = courseById(lesson.courseId)
+          if (!course || courseCategory(course) !== 'tokutei') fail('Không tìm thấy khóa Tokutei', 404)
+          topic = db.topics.find(t => t.lessonId === lesson.id && t.lessonContent)
+          if (!topic) {
+            topic = appendTopic(lesson.id, 'knowledge', 'Nội dung bài học')
+            topic.lessonContent = true
+          }
+        }
+        const folder = topic || fail('Không tìm thấy chủ đề', 404)
+        if (folder.lessonContent && (input.type === 'exam' || input.examId)) fail('Thêm đề thi từ mục Đề mô phỏng.')
         let it = input.id ? db.items.find(x => x.id === input.id) : undefined
-        if (input.id && it?.topicId !== input.topicId) fail('Không tìm thấy nội dung', 404)
+        if (input.id && it?.topicId !== folder.id) fail('Không tìm thấy nội dung', 404)
         if (!it) {
           const type = input.type || 'video'
-          it = { id: uid('i-'), topicId: input.topicId, order: db.items.filter(x => x.topicId === input.topicId).length + 1, type, title: input.title || 'Nội dung mới' }
+          it = { id: uid('i-'), topicId: folder.id, order: db.items.filter(x => x.topicId === folder.id).length + 1, type, title: input.title || 'Nội dung mới' }
           if (type === 'quiz' && !input.quizId) {
             const qz: Quiz = { id: uid('qz-'), title: it.title, questions: [] }
             db.quizzes.push(qz)
             it.quizId = qz.id
           }
           if (type === 'exam' && !input.examId) {
-            const t = db.topics.find(x => x.id === input.topicId)
-            const l = t && db.lessons.find(x => x.id === t.lessonId)
+            const l = db.lessons.find(x => x.id === folder.lessonId)
             const ex: Exam = { id: uid('ex-'), courseId: l?.courseId || '', title: it.title, durationMin: 30, scale: 250, passMark: 200, source: 'manual', sections: JFT_SECTIONS, questions: [], published: false, maxPlays: 2 }
             db.exams.push(ex)
             it.examId = ex.id
           }
           db.items.push(it)
         }
-        const { id: _i, topicId: _t, order: _o, ...rest } = input
+        const { id: _i, topicId: _t, lessonId: _l, order: _o, ...rest } = input
         Object.assign(it, rest)
         const qz = it.quizId && db.quizzes.find(q => q.id === it!.quizId)
         if (qz && input.title) qz.title = input.title
@@ -520,10 +630,39 @@ export function createApi(db: DB, services: Services): Api {
         return wait(undefined)
       },
       async reorderItems(topicId, ids) { need('teacher', 'admin'); reorder(db.items.filter(i => i.topicId === topicId), ids); save(); return wait(undefined, 40) },
+      async saveResource(input) {
+        need('teacher', 'admin')
+        const course = courseById(input.courseId)
+        if (!course || courseCategory(course) !== 'tokutei') fail('Không tìm thấy khóa Tokutei', 404)
+        const title = input.title.trim()
+        const description = input.description.trim()
+        const url = webResourceUrl(input.url.trim())
+        if (!title || title.length > 120 || description.length > 300 || !url || url.length > 2048) fail('Nhập tên và địa chỉ HTTP hoặc HTTPS hợp lệ cho tài liệu.')
+        const resource = input.id ? db.resources.find(r => r.id === input.id && r.courseId === input.courseId) : undefined
+        if (input.id && !resource) fail('Không tìm thấy tài liệu', 404)
+        const data = { id: resource?.id ?? uid('res-'), courseId: input.courseId, title, description, url: url! }
+        if (resource) Object.assign(resource, data)
+        else db.resources.push(data)
+        save()
+        return wait(data)
+      },
+      async deleteResource(courseId, id) {
+        need('teacher', 'admin')
+        const index = db.resources.findIndex(r => r.id === id && r.courseId === courseId)
+        if (index < 0) fail('Không tìm thấy tài liệu', 404)
+        db.resources.splice(index, 1)
+        save()
+        return wait(undefined)
+      },
       async quiz(id) { need('teacher', 'admin'); return wait(db.quizzes.find(q => q.id === id) || fail('Không tìm thấy bộ câu hỏi', 404)) },
       async saveQuiz(quiz) {
         need('teacher', 'admin')
-        quiz.questions.forEach((q, i) => { const bad = optionProblem(q.options, q.answer) || contentProblem(q); if (bad) fail(`Câu ${i + 1}: ${bad}.`) })
+        if (quiz.questions.length > QUIZ_QUESTION_LIMIT) fail(`Bộ câu hỏi chỉ chứa tối đa ${QUIZ_QUESTION_LIMIT} câu.`)
+        quiz.questions.forEach((q, i) => {
+          if (!Number.isInteger(q.answer) || q.answer < 0 || q.answer > 3) fail(`Câu ${i + 1}: chưa chọn đáp án đúng.`)
+          const bad = optionProblem(q, q.answer) || contentProblem(q)
+          if (bad) fail(`Câu ${i + 1}: ${bad}.`)
+        })
         const i = db.quizzes.findIndex(q => q.id === quiz.id)
         if (i >= 0) db.quizzes[i] = quiz; else db.quizzes.push(quiz)
         save()
@@ -533,11 +672,68 @@ export function createApi(db: DB, services: Services): Api {
       async saveExam(exam) {
         need('teacher', 'admin')
         if (!courseById(exam.courseId)) fail('Không tìm thấy khoá học', 404)
-        exam.questions.forEach((q, i) => { if (q.answer < 0 || q.answer > 3) fail(`Câu ${i + 1}: chưa chọn đáp án đúng.`); const bad = optionProblem(q.options, q.answer) || contentProblem(q); if (bad) fail(`Câu ${i + 1}: ${bad}.`) })
+        validateExam(exam)
         const i = db.exams.findIndex(e => e.id === exam.id)
+        const previous = db.exams[i]
+        if (previous && previous.title !== exam.title) {
+          for (const item of db.items) {
+            if (item.examId === exam.id && item.title === previous.title) item.title = exam.title
+          }
+        }
         if (i >= 0) db.exams[i] = exam; else db.exams.push(exam)
         save()
         return wait(exam)
+      },
+      async createExam(courseId, placement, input) {
+        need('teacher', 'admin')
+        const course = courseById(courseId) || fail('Không tìm thấy khoá học', 404)
+        const existing = db.exams.find(e => e.id === input.id)
+        if (existing) {
+          if (existing.courseId !== courseId || !db.items.some(item => item.examId === existing.id)) fail('Mã đề thi đã được sử dụng.', 409)
+          return wait(existing)
+        }
+        validateExam(input)
+        const program = courseCategory(course)
+        const programPlacement = program === 'tokutei' || (program === 'jft' && !placement.lessonId && !placement.topicId && !placement.topicKind)
+        const examStore = programPlacement
+          ? db.lessons.find(l => l.courseId === courseId && l.title === 'Kho đề thi' && (l.examBank || program === 'jft')) ?? appendLesson(courseId, 'Kho đề thi')
+          : undefined
+        if (examStore && program === 'tokutei') examStore.examBank = true
+        const topic = examTopic(courseId, examStore ? { lessonId: examStore.id } : placement)
+        const examCategory = program === 'tokutei' ? null
+          : placement.category !== undefined ? placement.category
+          : hasPracticeTopic(topic.kind) ? topic.kind : null
+        const exam = { ...input, courseId }
+        db.exams.push(exam)
+        db.items.push({ id: uid('i-'), topicId: topic.id, order: db.items.filter(i => i.topicId === topic.id).length + 1, type: 'exam', title: exam.title, examId: exam.id, examCategory })
+        save()
+        return wait(exam)
+      },
+      async moveExam(courseId, itemId, placement) {
+        need('teacher', 'admin')
+        const course = courseById(courseId) || fail('Không tìm thấy khoá học', 404)
+        const item = db.items.find(i => i.id === itemId && i.type === 'exam') || fail('Không tìm thấy đề thi', 404)
+        const source = db.topics.find(t => t.id === item.topicId)
+        if (!db.lessons.some(l => l.id === source?.lessonId && l.courseId === courseId)
+          || !db.exams.some(e => e.id === item.examId)) fail('Không tìm thấy đề thi trong khóa này', 404)
+        if (courseCategory(course) === 'tokutei') return wait(item)
+        if (courseCategory(course) === 'jft' && placement.category !== undefined) {
+          item.examCategory = placement.category
+          save()
+          return wait(item)
+        }
+        const target = examTopic(courseId, placement)
+        const category = hasPracticeTopic(target.kind) ? target.kind : null
+        if (target.id === item.topicId && item.examCategory === category) return wait(item)
+        item.examCategory = category
+        if (target.id === item.topicId) { save(); return wait(item) }
+        const oldTopicId = item.topicId
+        item.topicId = target.id
+        item.order = db.items.filter(i => i.topicId === target.id).length
+        const remaining = db.items.filter(i => i.topicId === oldTopicId).sort(byOrder)
+        reorder(remaining, remaining.map(i => i.id))
+        save()
+        return wait(item)
       },
       async importGoogleForm(url) {
         need('teacher', 'admin')
@@ -645,9 +841,10 @@ export function createApi(db: DB, services: Services): Api {
         save()
         return wait(undefined)
       },
-      async courses() { need('admin'); return wait(courses().map(summary)) },
+      async courses() { need('admin'); return wait(courses().map(c => summary(c))) },
       async saveCourse(input) {
         need('admin')
+        if (input.displayOrder !== undefined && (!Number.isInteger(input.displayOrder) || input.displayOrder < 1 || input.displayOrder > 9999)) fail('Thứ tự hiển thị phải là số nguyên từ 1 đến 9999.')
         let c = input.id ? courseById(input.id) : undefined
         if (input.id && !c) fail('Không tìm thấy khoá học', 404)
         if (!c) {

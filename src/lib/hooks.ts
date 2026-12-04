@@ -14,19 +14,21 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []): AsyncSt
   const [error, setError] = useState<Error>()
   const [loading, setLoading] = useState(true)
   const alive = useRef(true)
+  const request = useRef(0)
   const fnRef = useRef(fn)
   fnRef.current = fn
 
   const reload = useCallback(async () => {
+    const id = ++request.current
     setLoading(true)
     setError(undefined)
     try {
       const v = await fnRef.current()
-      if (alive.current) setDataState(v)
+      if (alive.current && request.current === id) setDataState(v)
     } catch (e) {
-      if (alive.current) setError(e as Error)
+      if (alive.current && request.current === id) setError(e as Error)
     } finally {
-      if (alive.current) setLoading(false)
+      if (alive.current && request.current === id) setLoading(false)
     }
   }, [])
 

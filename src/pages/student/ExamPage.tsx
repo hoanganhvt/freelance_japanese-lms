@@ -2,18 +2,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '@/api'
-import type { Attempt, Exam } from '@/api/types'
+import type { Attempt, Exam, PracticeProgress, Question, Quiz } from '@/api/types'
 import { useAuth } from '@/lib/auth'
 import { useDocumentTitle, useInterval } from '@/lib/hooks'
-import { Furigana, Lines } from '@/components/Furigana'
+import { Lines } from '@/components/Furigana'
+import { QuestionOptionContent } from '@/components/QuestionOptionContent'
 import { AudioPlayer, PassageCard, ZoomImage } from '@/components/media'
 import { Icon } from '@/components/Icon'
 import { ErrorBox, PageLoading, errMsg, useToast } from '@/components/ui'
-import { clock, cx, fmtDuration, scoreFor } from '@/lib/utils'
+import { clock, cx, fmtDuration, optionFilled, scoreFor } from '@/lib/utils'
+import { practiceAnswers, practiceExam } from '@/lib/practiceQuiz'
 
 type Mode = 'exam' | 'practice'
 type ModalT = null | 'sec' | 'test' | 'result' | 'mode'
-interface Loaded { exam: Exam; backTo: string; attempt?: Attempt }
+interface Loaded { exam: Exam; backTo: string }
+interface Exercise {
+  quiz: Quiz
+  progress?: PracticeProgress
+  backTo: string
+  trial: boolean
+  onAnswer: (questionId: string, choice: number) => Promise<void>
+  onSubmit: (answers: Record<string, number>) => Promise<void>
+  onReset: () => Promise<void>
+}
 
 const INSTR: Record<number, string> = {
   0: '正しい答えを一つ選んでください。',
@@ -22,7 +33,9 @@ const INSTR: Record<number, string> = {
   3: '文章を読んで、質問に答えてください。正しい答えを一つ選んでください。',
 }
 
-export default function ExamPage({ review: reviewRoute = false, preview = false }: { review?: boolean; preview?: boolean }) {
+export default function ExamPage({ review: reviewRoute = false, preview = false, exercise }: {
+  review?: boolean; preview?: boolean; exercise?: Exercise
+}) {
   const { examId = '', attemptId = '' } = useParams()
   const [sp] = useSearchParams()
   const nav = useNavigate()
@@ -31,9 +44,9 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
 
   const [data, setData] = useState<Loaded>()
   const [loadErr, setLoadErr] = useState<Error>()
-  const [mode, setMode] = useState<Mode>('exam')
+  const [mode, setMode] = useState<Mode>(exercise ? 'practice' : 'exam')
   const [page, setPage] = useState(0)
-  const [answers, setAnswers] = useState<Record<string, number>>({})
+  const [answers, setAnswers] = useState<Record<string, number>>(() => exercise ? practiceAnswers(exercise.quiz, exercise.progress?.answers) : {})
   const [flags, setFlags] = useState<Record<string, boolean>>({})
   const [feedback, setFeedback] = useState<Record<string, { answer: number; explanation?: string }>>({})
   const [maxSec, setMaxSec] = useState(0)
@@ -41,9 +54,11 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
   const [elapsed, setElapsed] = useState(0)
   const [plays, setPlays] = useState<Record<string, number>>({})
   const [modal, setModal] = useState<ModalT>(null)
-  const [review, setReview] = useState(reviewRoute)
+  const [review, setReview] = useState(reviewRoute || !!exercise?.progress?.submitted)
   const [attempt, setAttempt] = useState<Attempt>()
   const [submitting, setSubmitting] = useState(false)
+  const [savingChoice, setSavingChoice] = useState(false)
+  const writing = useRef(false)
   const [theme, setTheme] = useState<'light' | 'dark'>(() => (localStorage.getItem('jlms-exam-theme') as 'dark') || 'light')
   const [furi, setFuri] = useState(() => localStorage.getItem('jlms-furi') !== '0')
   const [side, setSide] = useState(() => window.innerWidth >= 1100)
@@ -54,13 +69,14 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
 
   // ---- Tải dữ liệu theo chế độ ----
   useEffect(() => {
+    if (exercise) return
     let alive = true
     ;(async () => {
       try {
         if (reviewRoute) {
           const r = await api.student.attempt(attemptId)
           if (!alive) return
-          setData({ exam: r.exam, attempt: r.attempt, backTo: user?.role === 'student' ? '/hoc/ket-qua' : '/giao-vien/hoc-vien' })
+          setData({ exam: r.exam, backTo: user?.role === 'student' ? '/hoc/ket-qua' : '/giao-vien/hoc-vien' })
           setAnswers(r.attempt.answers)
           setAttempt(r.attempt)
           setMode(r.attempt.mode)
@@ -73,7 +89,8 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
         } else {
           const r = await api.student.exam(examId)
           if (!alive) return
-          setData({ exam: r.exam, backTo: `/hoc/khoa-hoc/${r.course.id}` })
+          const section = sp.get('phan') || 'de-thi'
+          setData({ exam: r.exam, backTo: `/hoc/khoa-hoc/${encodeURIComponent(sp.get('khoa') || r.course.id)}?phan=${encodeURIComponent(section)}` })
           setTime(r.exam.durationMin * 60)
         }
       } catch (e) { if (alive) setLoadErr(e as Error) }
@@ -82,7 +99,10 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [examId, attemptId, reviewRoute, preview])
 
-  const exam = data?.exam
+  const quiz = exercise?.quiz
+  const exerciseExam = useMemo(() => quiz ? practiceExam(quiz) : undefined, [quiz])
+  const exam = exerciseExam ?? data?.exam
+  const backTo = exercise?.backTo ?? data?.backTo ?? '/hoc'
   useDocumentTitle(exam ? exam.title : 'Đề thi')
 
   const pages = useMemo(() => {
@@ -90,13 +110,13 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
     exam?.questions.forEach((q, i) => {
       const prev = out[out.length - 1]
       const pq = prev && exam.questions[prev[0]]
-      if (q.group && pq && pq.group === q.group) prev.push(i)
+      if (q.group && pq && pq.group === q.group && (pq.section ?? 0) === (q.section ?? 0)) prev.push(i)
       else out.push([i])
     })
     return out
   }, [exam])
 
-  const exMode = mode === 'exam' && !review
+  const exMode = !exercise && mode === 'exam' && !review
   const free = !exMode
   const cur = pages[page] || []
   const curSec = exam && cur.length ? exam.questions[cur[0]].section ?? 0 : 0
@@ -112,7 +132,7 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
     if (review || !exam) return
     setElapsed(x => x + 1)
     if (mode === 'exam') setTime(t => Math.max(0, t - 1))
-  }, data && !review ? 1000 : null)
+  }, exam && !review ? 1000 : null)
   const autoSubmitted = useRef(false)
   useEffect(() => {
     if (exam && exMode && time === 0 && elapsed > 0 && !autoSubmitted.current) {
@@ -134,9 +154,22 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
   const answeredCount = exam ? exam.questions.filter(q => answers[q.id] !== undefined).length : 0
 
   async function choose(qi: number, oi: number) {
-    if (!exam || review) return
+    if (!exam || review || submitting || writing.current) return
     const q = exam.questions[qi]
-    if (!q?.options[oi]?.trim()) return
+    if (!q || !optionFilled(q, oi)) return
+    if (exercise) {
+      if (answers[q.id] === oi) return
+      writing.current = true
+      setSavingChoice(true)
+      try {
+        await exercise.onAnswer(q.id, oi)
+        setAnswers(a => ({ ...a, [q.id]: oi }))
+      } catch (error) { toast(errMsg(error), 'err') } finally {
+        writing.current = false
+        setSavingChoice(false)
+      }
+      return
+    }
     if (mode === 'practice' && feedback[q.id]) return
     setAnswers(a => ({ ...a, [q.id]: oi }))
     if (mode === 'practice') {
@@ -151,10 +184,14 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
   }
 
   async function submit() {
-    if (!exam || submitting) return
+    if (!exam || submitting || writing.current) return
     setSubmitting(true)
     try {
-      if (preview) {
+      if (exercise) {
+        await exercise.onSubmit(answers)
+        setReview(true)
+        setModal('result')
+      } else if (preview) {
         const correct = exam.questions.filter(q => answers[q.id] === q.answer).length
         const score = scoreFor(correct, total, exam.scale)
         setAttempt({
@@ -171,8 +208,15 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
     } catch (e) { toast(errMsg(e), 'err') } finally { setSubmitting(false) }
   }
 
-  function restart() {
+  async function restart() {
     if (reviewRoute) { nav(user?.role === 'student' ? `/hoc/de-thi/${exam!.id}` : `/giao-vien/xem-truoc/${exam!.id}`); return }
+    if (exercise) {
+      if (submitting) return
+      setSubmitting(true)
+      try { await exercise.onReset() }
+      catch (error) { toast(errMsg(error), 'err'); return }
+      finally { setSubmitting(false) }
+    }
     setAnswers({}); setFlags({}); setFeedback({}); setMaxSec(0); setPlays({}); setModal(null); setReview(false); setAttempt(undefined)
     setElapsed(0); setTime(exam!.durationMin * 60); autoSubmitted.current = false; go(0)
   }
@@ -187,7 +231,7 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
   // ---- Phím tắt ----
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (!exam || modal || (e.target as HTMLElement)?.closest('input,textarea,select')) return
+      if (!exam || !cur.length || modal || (e.target as HTMLElement)?.closest('input,textarea,select')) return
       const target = cur.find(qi => answers[exam.questions[qi].id] === undefined) ?? cur[0]
       if (['1', '2', '3', '4'].includes(e.key)) { choose(target, Number(e.key) - 1); e.preventDefault() }
       else if (e.key === 'f' || e.key === 'F') { if (!review) toggleFlag(cur[0]) }
@@ -204,43 +248,65 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
 
   const wrongList = exam.questions.map((_, i) => i).filter(i => !correctOf(i))
   const sections = exam.sections
-  const a = attempt
+  const a = exercise && review ? {
+    correct: total - wrongList.length, total, score: total - wrongList.length,
+    passed: false, durationSec: elapsed,
+    sectionScores: sections.map((_, si) => {
+      const indices = exam.questions.map((_, i) => i).filter(i => (exam.questions[i].section ?? 0) === si)
+      return { correct: indices.filter(correctOf).length, total: indices.length }
+    }),
+  } : attempt
   const firstQ = exam.questions[cur[0]]
-  const instr = firstQ.passageStyle === 'message' ? 'メッセージやメールなどを読んで、質問に答えてください。正しい答えを一つ選んでください。' : firstQ.passageStyle === 'notice' ? 'お知らせを読んで、質問に答えてください。正しい答えを一つ選んでください。' : firstQ.imageUrl ? INSTR[0] : INSTR[curSec] || INSTR[0]
+  const instr = quiz?.instruction || (exercise ? INSTR[0] : firstQ.passageStyle === 'message' ? 'メッセージやメールなどを読んで、質問に答えてください。正しい答えを一つ選んでください。' : firstQ.passageStyle === 'notice' ? 'お知らせを読んで、質問に答えてください。正しい答えを一つ選んでください。' : firstQ.imageUrl ? INSTR[0] : INSTR[curSec] || INSTR[0])
+  const separateInstructions = cur.length > 1 && cur.some(i => exam.questions[i].instruction?.trim())
+  const instructionClass = 'rounded-md border border-[var(--ex-info-line)] bg-[var(--ex-info)] px-4 py-3.5 font-jp text-sm'
   const qNums = cur.map(i => i + 1)
   const secQs = exam.questions.map((_, i) => i).filter(i => (exam.questions[i].section ?? 0) === curSec)
   const btn = 'h-[30px] rounded-md px-3 text-xs font-bold'
+  const maxPlays = exam.maxPlays
+
+  function renderAudio(question: Question, key: string, title: string) {
+    return (
+      <div className="mt-3.5">
+        <AudioPlayer key={key} variant="exam" src={question.audioUrl} script={question.audioScript} title={title}
+          playsLeft={exMode ? (plays[key] ?? maxPlays) : undefined} maxPlays={maxPlays}
+          onPlayStart={() => { if (exMode) setPlays(p => ({ ...p, [key]: Math.max(0, (p[key] ?? maxPlays) - 1) })) }} />
+        {review && question.audioScript && <details className="mt-2 text-sm"><summary className="cursor-pointer text-[var(--ex-muted)]">Xem lời thoại</summary><p className="mt-1 font-jp">{question.audioScript}</p></details>}
+      </div>
+    )
+  }
 
   return (
-    <div className={cx('flex h-screen min-h-[640px] overflow-hidden bg-[var(--ex-bg)] font-exam text-[var(--ex-fg)]', theme === 'dark' ? 'exam-dark' : 'exam-light')}>
+    <div className={cx('flex overflow-hidden bg-[var(--ex-bg)] font-exam text-[var(--ex-fg)]', exercise ? 'h-dvh' : 'h-screen min-h-[640px]', theme === 'dark' ? 'exam-dark' : 'exam-light')}>
       {side && (
         <aside className="hidden w-[220px] shrink-0 flex-col border-r border-[var(--ex-line)] bg-[var(--ex-panel)] md:flex">
-          <Link to={user?.role === 'student' ? '/hoc' : '/giao-vien'} className="flex items-center gap-2 px-4.5 py-4 font-sans text-base font-bold"><span className="flex size-[26px] items-center justify-center rounded-[7px] bg-coral font-jp text-sm text-white">日</span>Nihongo<span className="-ml-1.5 text-coral">LMS</span></Link>
+          <Link to={exercise ? backTo : user?.role === 'student' ? '/hoc' : '/giao-vien'} className="flex items-center gap-2 px-4.5 py-4 font-sans text-base font-bold"><span className="flex size-[26px] items-center justify-center rounded-[7px] bg-coral font-jp text-sm text-white">日</span>Nihongo<span className="-ml-1.5 text-coral">LMS</span></Link>
           <p className="mx-4.5 mb-1.5 mt-3.5 text-[11px] font-semibold tracking-wide text-[var(--ex-muted)]">HỌC TẬP</p>
           {user?.role === 'student' ? (
             <>
               <Link to="/hoc" className="flex items-center gap-2.5 px-4.5 py-2 text-sm hover:bg-[var(--ex-line)]"><Icon name="home" size={16} />Khoá học của tôi</Link>
               <Link to="/hoc/ket-qua" className="flex items-center gap-2.5 px-4.5 py-2 text-sm hover:bg-[var(--ex-line)]"><Icon name="chart" size={16} />Kết quả</Link>
             </>
-          ) : <Link to="/giao-vien" className="flex items-center gap-2.5 px-4.5 py-2 text-sm hover:bg-[var(--ex-line)]"><Icon name="folder" size={16} />Nội dung khoá học</Link>}
-          <span className="flex items-center gap-2.5 bg-[var(--ex-line)] px-4.5 py-2 text-sm font-semibold"><Icon name="file" size={16} />Luyện đề</span>
-          <p className="mx-4.5 mb-1.5 mt-4.5 text-[11px] font-semibold tracking-wide text-[var(--ex-muted)]">{review ? 'ĐANG XEM LẠI' : preview ? 'XEM TRƯỚC (KHÔNG LƯU)' : 'ĐỀ ĐANG LÀM'}</p>
-          <p className="mx-4.5 text-[13px] leading-relaxed"><b>{exam.title}</b><br /><span className="text-[var(--ex-muted)]">{total} câu · {sections.length} phần · {exam.durationMin} phút</span></p>
+          ) : <Link to={exercise ? backTo : '/giao-vien'} className="flex items-center gap-2.5 px-4.5 py-2 text-sm hover:bg-[var(--ex-line)]"><Icon name="folder" size={16} />{exercise ? 'Về bài học' : 'Nội dung khoá học'}</Link>}
+          <span className="flex items-center gap-2.5 bg-[var(--ex-line)] px-4.5 py-2 text-sm font-semibold"><Icon name="file" size={16} />{exercise ? 'Bài tập' : 'Luyện đề'}</span>
+          <p className="mx-4.5 mb-1.5 mt-4.5 text-[11px] font-semibold tracking-wide text-[var(--ex-muted)]">{review ? 'ĐANG XEM LẠI' : preview ? 'XEM TRƯỚC (KHÔNG LƯU)' : 'ĐANG LÀM'}</p>
+          <p className="mx-4.5 text-[13px] leading-relaxed"><b>{exam.title}</b><br /><span className="text-[var(--ex-muted)]">{total} câu{sections.length > 1 && ` · ${sections.length} phần`}{!exercise && ` · ${exam.durationMin} phút`}</span></p>
         </aside>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[var(--ex-line)] px-4">
-          <button aria-label="Ẩn/hiện menu" onClick={() => setSide(!side)} className="rounded p-1.5 text-[var(--ex-muted)] hover:bg-[var(--ex-line)]"><Icon name="sidebar" size={18} /></button>
+          <button aria-label="Ẩn/hiện menu" aria-expanded={side} onClick={() => setSide(!side)} className="hidden rounded p-1.5 text-[var(--ex-muted)] hover:bg-[var(--ex-line)] md:block"><Icon name="sidebar" size={18} /></button>
           {preview && <span className="rounded-full bg-[#e8f0fd] px-3 py-1 text-xs font-bold text-[#1f4fa8]">Xem trước — kết quả không được lưu</span>}
+          {exercise?.trial && <span className="rounded-full bg-[#e8f0fd] px-3 py-1 text-xs font-bold text-[#1f4fa8]">Học thử</span>}
           <span className="flex-1" />
           <button aria-label="Đổi giao diện sáng/tối" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="rounded p-1.5 text-[var(--ex-muted)] hover:bg-[var(--ex-line)]"><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></button>
           <span className="hidden text-[13px] text-[var(--ex-muted)] sm:inline">{user?.name}</span>
-          <Link to={data!.backTo} className="rounded-lg border border-[var(--ex-line)] px-3 py-1.5 text-[13px]">{review ? 'Đóng' : 'Thoát đề'}</Link>
+          <Link to={backTo} className="rounded-lg border border-[var(--ex-line)] px-3 py-1.5 text-[13px]">{exercise ? 'Về bài học' : review ? 'Đóng' : 'Thoát đề'}</Link>
         </div>
 
         <div className="flex h-11 shrink-0 items-center gap-3 bg-[#111] px-3 text-[#eceae6]">
-          <Link to={data!.backTo} aria-label="Quay lại" className="px-1.5 text-lg text-[#bbb]">‹</Link>
+          <Link to={backTo} aria-label="Quay lại" className="px-1.5 text-lg text-[#bbb]">‹</Link>
           <span className="rounded-md bg-[#262624] px-2.5 py-1 text-[13px] font-bold">Câu {qNums.length > 1 ? `${qNums[0]}–${qNums[qNums.length - 1]}` : qNums[0]}/{total}</span>
           <span className="hidden truncate text-[13px] text-[#a8a6a2] sm:inline">Sec: <b className="text-[#eceae6]">{sections[curSec]?.name} · <span className="font-jp">{sections[curSec]?.jp}</span></b></span>
           <span className="flex-1" />
@@ -249,12 +315,12 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
               <span className="flex items-center gap-1.5 rounded-md border border-[#3a3a38] px-2.5 py-1 text-[13px] font-bold" title={mode === 'exam' ? 'Thời gian còn lại' : 'Thời gian đã làm'}>
                 <Icon name="clock" size={13} className="text-jft-orange" />{mode === 'exam' ? clock(time) : clock(elapsed)}
               </span>
-              <button onClick={openFinish} className="h-8 rounded-md bg-jft-orange px-3.5 text-[13px] font-bold text-[#1a1406]">{!exMode ? 'Nộp bài' : isLastSec ? 'Finish Test' : 'Finish Section'}</button>
+              <button onClick={openFinish} disabled={savingChoice || submitting} className="h-8 rounded-md bg-jft-orange px-3.5 text-[13px] font-bold text-[#1a1406] disabled:opacity-60">{!exMode ? 'Nộp bài' : isLastSec ? 'Finish Test' : 'Finish Section'}</button>
             </>
           ) : (
             <>
-              {a && <span className="rounded-md bg-jft-red px-2.5 py-1 text-[13px] font-bold text-white">{a.correct}/{a.total} đúng · {a.score}đ</span>}
-              <button onClick={restart} className="h-8 rounded-md bg-jft-orange px-3.5 text-[13px] font-bold text-[#1a1406]">Làm lại</button>
+              {a && <span className="rounded-md bg-jft-red px-2.5 py-1 text-[13px] font-bold text-white">{a.correct}/{a.total} đúng{!exercise && ` · ${a.score}đ`}</span>}
+              <button onClick={restart} disabled={submitting} className="h-8 rounded-md bg-jft-orange px-3.5 text-[13px] font-bold text-[#1a1406] disabled:opacity-60">Làm lại</button>
             </>
           )}
         </div>
@@ -262,19 +328,19 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
         <div className="flex h-[30px] shrink-0 items-center gap-2.5 bg-jft px-3 text-white">
           <b className="truncate text-[13px]">{exam.title}</b>
           <span className="flex-1" />
-          <div className="flex rounded-md bg-black/20 p-0.5" role="group" aria-label="Chế độ">
+          {!exercise && <div className="flex rounded-md bg-black/20 p-0.5" role="group" aria-label="Chế độ">
             {(['exam', 'practice'] as Mode[]).map(m => (
               <button key={m} disabled={review} onClick={() => { if (m === mode) return; if (answeredCount > 0) setModal('mode'); else setMode(m) }}
                 className={cx('rounded px-2 py-0.5 text-[11px] font-bold', mode === m ? 'bg-white text-ink' : 'text-white')}>{m === 'exam' ? 'Thi thử' : 'Luyện tập'}</button>
             ))}
-          </div>
+          </div>}
           <button onClick={() => setFuri(!furi)} aria-pressed={furi} className="flex items-center gap-1.5 rounded-md bg-white py-0.5 pl-2 pr-1.5 font-jp text-[11px] text-[#333]">
             ふりがな<span className={cx('flex h-3.5 w-[26px] items-center rounded-full p-0.5', furi ? 'justify-end bg-sky' : 'justify-start bg-[#c7c7cc]')}><span className="size-2.5 rounded-full bg-white" /></span>
           </button>
         </div>
 
         <div className="flex min-h-0 flex-1">
-          <div className="flex w-[46px] shrink-0 flex-col gap-2 border-r border-[var(--ex-line)] px-1.5 py-2">
+          {(!exercise || sections.length > 1) && <div className="flex w-[46px] shrink-0 flex-col gap-2 border-r border-[var(--ex-line)] px-1.5 py-2">
             {sections.map((s, si) => {
               const qs = exam.questions.map((_, i) => i).filter(i => (exam.questions[i].section ?? 0) === si)
               if (!qs.length) return null
@@ -290,7 +356,7 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
                 </button>
               )
             })}
-          </div>
+          </div>}
           <div className="flex w-[64px] shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-[var(--ex-line)] px-1.5 py-2">
             {secQs.map(i => {
               const q = exam.questions[i]
@@ -311,16 +377,16 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
 
           <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto px-5 pb-10 pt-5.5 sm:px-10">
             <div className="mx-auto max-w-[980px]">
-              <div className="rounded-md border border-[var(--ex-info-line)] bg-[var(--ex-info)] px-4 py-3.5 font-jp text-sm">{instr}</div>
-              {isListening && (
-                <div className="mt-3.5">
-                  <AudioPlayer key={firstQ.group} variant="exam" src={firstQ.audioUrl} script={firstQ.audioScript}
-                    title={`Âm thanh Câu ${qNums[0]}–${qNums[qNums.length - 1]}`}
-                    playsLeft={exMode ? (plays[firstQ.group!] ?? exam.maxPlays) : undefined} maxPlays={exam.maxPlays}
-                    onPlayStart={() => { if (exMode) setPlays(p => ({ ...p, [firstQ.group!]: (p[firstQ.group!] ?? exam.maxPlays) - 1 })) }} />
-                  {review && firstQ.audioScript && <details className="mt-2 text-sm"><summary className="cursor-pointer text-[var(--ex-muted)]">Xem lời thoại</summary><p className="mt-1 font-jp">{firstQ.audioScript}</p></details>}
-                </div>
-              )}
+              {!separateInstructions && <div className={instructionClass}><Lines text={firstQ.instruction?.trim() ? firstQ.instruction : instr} format={firstQ.instructionFormat} show={furi} /></div>}
+              {quiz && (quiz.audioUrl || quiz.audioScript) && <div className="mt-3.5">
+                <AudioPlayer variant="exam" src={quiz.audioUrl} script={quiz.audioScript} title={quiz.audioTitle || 'Âm thanh bài tập'} />
+                {review && quiz.audioScript && <details className="mt-2 text-sm"><summary className="cursor-pointer text-[var(--ex-muted)]">Xem lời thoại</summary><p className="mt-1 font-jp">{quiz.audioScript}</p></details>}
+              </div>}
+              {quiz && (quiz.imageUrl || quiz.passage) && <div className="mt-3.5 grid max-w-[620px] gap-3">
+                {quiz.imageUrl && <ZoomImage src={quiz.imageUrl} alt="Hình minh hoạ bài tập" variant="exam" />}
+                {quiz.passage && <PassageCard text={quiz.passage} style={quiz.passageStyle} furigana={furi} variant="exam" />}
+              </div>}
+              {isListening && renderAudio(firstQ, `group:${firstQ.group}`, `Âm thanh Câu ${qNums.length > 1 ? `${qNums[0]}–${qNums[qNums.length - 1]}` : qNums[0]}`)}
 
               {cur.map(qi => {
                 const q = exam.questions[qi]
@@ -329,6 +395,7 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
                 const reveal = review || (mode === 'practice' && !!fb)
                 const ansIdx = q.answer >= 0 ? q.answer : fb?.answer ?? -1
                 const media = !!(q.imageUrl || q.passage)
+                const sharesGroupAudio = isListening && (q.audioUrl ? q.audioUrl === firstQ.audioUrl : q.audioScript === firstQ.audioScript)
                 const status = chosen === undefined ? 'Chưa trả lời' : chosen === ansIdx ? 'Đúng' : 'Sai'
                 return (
                   <section key={q.id} className="mt-5">
@@ -338,26 +405,28 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
                       <span className="flex-1" />
                       {!review && <button onClick={() => toggleFlag(qi)} aria-label="Cắm cờ câu này" aria-pressed={!!flags[q.id]} className="p-1"><Icon name="flag" size={15} className={flags[q.id] ? 'fill-jft-orange text-jft-orange' : 'text-[#9a9a9a]'} /></button>}
                     </div>
-                    {q.text.trim() && <div className="mt-3 font-jp text-[17px] font-medium leading-[2]"><Lines text={q.text} show={furi} /></div>}
+                    {separateInstructions && <div className={cx(instructionClass, 'mt-3')}><Lines text={q.instruction?.trim() ? q.instruction : instr} format={q.instructionFormat} show={furi} /></div>}
+                    {q.text.trim() && <div className="mt-3 font-jp text-[17px] font-medium leading-[2]"><Lines text={q.text} format={q.textFormat} show={furi} /></div>}
+                    {(q.audioUrl || q.audioScript) && !sharesGroupAudio && renderAudio(q, `question:${q.id}`, `Âm thanh Câu ${qi + 1}`)}
                     <div className="mt-3.5 flex flex-wrap items-start gap-7">
                       {media && (
                         <div className="min-w-0 max-w-[420px] flex-[1_1_340px]">
                           {q.imageUrl && <ZoomImage src={q.imageUrl} alt={`Hình câu ${qi + 1}`} variant="exam" />}
-                          {q.passage && <PassageCard text={q.passage} style={q.passageStyle} author={q.passageAuthor} furigana={furi} variant="exam" />}
+                          {q.passage && <PassageCard text={q.passage} format={q.passageFormat} style={q.passageStyle} author={q.passageAuthor} furigana={furi} variant="exam" />}
                         </div>
                       )}
                       <div className={cx('flex min-w-0 flex-[1_1_320px] flex-col gap-3', !media && 'max-w-[620px]')}>
-                        {q.options.map((o, oi) => {
-                          if (!o.trim()) return null
+                        {q.options.map((_, oi) => {
+                          if (!optionFilled(q, oi)) return null
                           let bg = 'bg-[var(--ex-bg)] border-[var(--ex-opt-line)]', nb = 'bg-transparent text-[var(--ex-fg)] border-[#bbb]'
                           if (chosen === oi && !reveal) { bg = 'bg-[var(--ex-sel)] border-jft-orange'; nb = 'bg-jft-orange text-white border-jft-orange' }
                           if (reveal && oi === ansIdx) { bg = 'bg-[var(--ex-ok)] border-jft'; nb = 'bg-jft-dark text-white border-jft-dark' }
                           else if (reveal && chosen === oi) { bg = 'bg-[var(--ex-bad)] border-jft-red'; nb = 'bg-jft-red text-white border-jft-red' }
                           return (
-                            <button key={oi} onClick={() => choose(qi, oi)} disabled={review} aria-pressed={chosen === oi}
+                            <button key={oi} onClick={() => choose(qi, oi)} disabled={review || savingChoice || submitting} aria-pressed={chosen === oi}
                               className={cx('flex min-h-[50px] items-center gap-3 rounded-md border-[1.5px] px-3.5 py-1.5 text-left', bg, !review && 'hover:brightness-95')}>
                               <span className={cx('flex size-[22px] shrink-0 items-center justify-center rounded-full border text-[11px] font-bold', nb)}>{oi + 1}</span>
-                              <span className="font-jp text-[15px] leading-[1.9]"><Furigana text={o} show={furi} /></span>
+                              <span className="min-w-0 font-jp text-[15px] leading-[1.9]"><QuestionOptionContent question={q} index={oi} furigana={furi} label={String(oi + 1)} /></span>
                             </button>
                           )
                         })}
@@ -384,8 +453,8 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
           )}
           <span className="flex-1" />
           {!review && <button onClick={() => toggleFlag(cur[0])} className={cx(btn, 'flex items-center gap-1.5 bg-jft text-white')}><Icon name="flag" size={12} strokeWidth={2.4} />Flag</button>}
-          <button onClick={back} disabled={blockBack || !canGo(page - 1)} className={cx(btn, blockBack || !canGo(page - 1) ? 'bg-[#2a3a1c] text-[#6b7a5c]' : 'bg-jft text-white')}>‹ Back</button>
-          <button onClick={next} disabled={free && page === pages.length - 1} className={cx(btn, 'bg-jft text-white disabled:bg-[#2a3a1c] disabled:text-[#6b7a5c]')}>Next ›</button>
+          <button onClick={back} disabled={blockBack || !canGo(page - 1)} className={cx(btn, blockBack || !canGo(page - 1) ? 'bg-[#2a3a1c] text-[#6b7a5c]' : 'bg-jft text-white')}>‹ {exercise ? 'Trước' : 'Back'}</button>
+          <button onClick={next} disabled={free && page === pages.length - 1} className={cx(btn, 'bg-jft text-white disabled:bg-[#2a3a1c] disabled:text-[#6b7a5c]')}>{exercise ? 'Tiếp' : 'Next'} ›</button>
         </div>
       </div>
 
@@ -399,7 +468,7 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
         </ExamModal>
       )}
       {modal === 'test' && (
-        <ExamModal title="Kết thúc bài thi và nộp bài?" onClose={() => setModal(null)} actions={<>
+        <ExamModal title={exercise ? 'Nộp bài và xem đáp án?' : 'Kết thúc bài thi và nộp bài?'} onClose={() => setModal(null)} actions={<>
           <button onClick={() => { const b = exam.questions.findIndex((q, i) => answers[q.id] === undefined && canGo(pageOf(i))); setModal(null); if (b >= 0) go(pageOf(b)) }} className="rounded-md border border-[#d9d9d9] bg-white px-3 py-1.5 text-xs font-semibold text-ink">Tới câu trống</button>
           <button disabled={submitting} onClick={submit} className="rounded-md bg-sky px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60">{submitting ? 'Đang nộp…' : 'Nộp bài'}</button>
         </>}>
@@ -420,12 +489,12 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
             <div className="flex items-center justify-between border-b border-[#eee] px-5 py-4"><b className="text-base">Kết quả bài làm</b><button aria-label="Đóng" onClick={() => setModal(null)} className="text-lg text-[#999]">×</button></div>
             <div className="px-5 py-4.5">
               <div className="flex items-start justify-between gap-3">
-                <div><span className="text-[40px] font-bold">{a.score}</span><span className="text-lg text-[#8a8a8a]"> / {exam.scale || total}</span><p className="mt-0.5 text-[13px] text-[#6b6b6b]">{a.correct}/{a.total} câu đúng · {fmtDuration(a.durationSec)}</p></div>
-                <span className={cx('rounded-full px-2.5 py-1 text-xs font-semibold', a.passed ? 'bg-[#e6f2dc] text-jft-dark' : 'bg-[#fbe4e4] text-jft-red')}>{a.passed ? 'Đạt' : 'Chưa đạt'} · mốc {exam.passMark}</span>
+                <div><span className="text-[40px] font-bold">{a.score}</span><span className="text-lg text-[#8a8a8a]"> / {exam.scale || total}</span><p className="mt-0.5 text-[13px] text-[#6b6b6b]">{a.correct}/{a.total} câu đúng{!exercise && ` · ${fmtDuration(a.durationSec)}`}</p></div>
+                {!exercise && <span className={cx('rounded-full px-2.5 py-1 text-xs font-semibold', a.passed ? 'bg-[#e6f2dc] text-jft-dark' : 'bg-[#fbe4e4] text-jft-red')}>{a.passed ? 'Đạt' : 'Chưa đạt'} · mốc {exam.passMark}</span>}
               </div>
               <div className="relative mb-4.5 mt-4 h-1.5 rounded bg-[#eee]">
                 <div className="h-full rounded bg-sky" style={{ width: `${(a.score / (exam.scale || total)) * 100}%` }} />
-                <span className="absolute -top-[5px] h-4 w-0.5 bg-[#3a3a3a]" style={{ left: `${(exam.passMark / (exam.scale || total)) * 100}%` }} />
+                {!exercise && <span className="absolute -top-[5px] h-4 w-0.5 bg-[#3a3a3a]" style={{ left: `${(exam.passMark / (exam.scale || total)) * 100}%` }} />}
               </div>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {sections.map((s, si) => a.sectionScores[si]?.total ? (
@@ -439,7 +508,7 @@ export default function ExamPage({ review: reviewRoute = false, preview = false 
               {exam.scale === 250 && <p className="mt-3.5 text-xs leading-relaxed text-[#8a8a8a]">Điểm ước lượng: quy đổi theo tỉ lệ câu đúng ra thang 250. Kỳ thi thật chấm theo IRT nên có thể chênh lệch.</p>}
             </div>
             <div className="flex justify-end gap-2 border-t border-[#eee] px-5 py-3.5">
-              <button onClick={restart} className="rounded-md border border-[#d9d9d9] bg-white px-3.5 py-2 text-[13px] font-semibold">Làm lại đề</button>
+              <button onClick={restart} disabled={submitting} className="rounded-md border border-[#d9d9d9] bg-white px-3.5 py-2 text-[13px] font-semibold disabled:opacity-60">{exercise ? 'Làm lại bài' : 'Làm lại đề'}</button>
               <button onClick={() => { setModal(null); if (wrongList.length) go(pageOf(wrongList[0])) }} className="rounded-md bg-sky px-3.5 py-2 text-[13px] font-semibold text-white">Xem {wrongList.length} câu sai</button>
             </div>
           </div>

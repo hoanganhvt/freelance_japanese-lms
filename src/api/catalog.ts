@@ -214,5 +214,5 @@ export function createCatalog(now = Date.now()) {
     facebook: '', workingHours: '8:00 – 21:00, Thứ 2 – Chủ nhật', mapUrl: '', heroBgColor: '', heroBgImage: '', heroBgOverlay: 70,
   }
 
-  return { courses, lessons, topics, items, quizzes, exams, news, settings }
+  return { courses, lessons, topics, items, resources: [], quizzes, exams, news, settings }
 }

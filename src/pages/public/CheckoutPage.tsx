@@ -8,6 +8,7 @@ import { Button, CopyButton, ErrorBox, Field, Input, KanjiBadge, LinkButton, Pag
 import { Icon } from '@/components/Icon'
 import { QrBox } from '@/components/media'
 import { cx, fmtMoney } from '@/lib/utils'
+import { courseCategory } from '@/lib/courseCatalog'
 import { useNavigate } from 'react-router-dom'
 
 export default function CheckoutPage() {
@@ -26,6 +27,7 @@ export default function CheckoutPage() {
   if (courses.error) return <ErrorBox error={courses.error} onRetry={courses.reload} />
   const course = courses.data!.find(c => c.slug === slug) || courses.data![0]
   if (!course) return <ErrorBox error={new Error('Chưa có khoá học nào.')} />
+  const jft = courseCategory(course) === 'jft'
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -106,7 +108,7 @@ export default function CheckoutPage() {
                 <p className="mx-auto max-w-[460px] leading-relaxed text-[#4a4a4f]">Admin sẽ đối soát chuyển khoản và tạo tài khoản cho <b>{reg.email}</b>. Mật khẩu được gửi qua Zalo/Email. Thời hạn {course.durationMonths} tháng bắt đầu từ ngày tài khoản được cấp.</p>
                 <div className="mt-5 inline-flex items-center gap-2.5 rounded-full bg-[#fff7e6] px-4 py-2 text-sm font-semibold text-[#8a5a00]"><span className="size-2 rounded-full bg-gold" />Trạng thái: Chờ admin xác nhận</div>
                 <div className="mt-6 flex flex-wrap justify-center gap-3">
-                  <LinkButton to={`/hoc-thu/${course.slug}`} variant="secondary">Học thử trong lúc chờ</LinkButton>
+                  <LinkButton to={jft ? `/khoa-hoc/${course.slug}?phan=exam` : `/hoc-thu/${course.slug}`} variant="secondary">{jft ? 'Xem đề JFT' : 'Học thử trong lúc chờ'}</LinkButton>
                   <LinkButton to="/dang-nhap">Đến trang đăng nhập</LinkButton>
                 </div>
               </div>
@@ -115,7 +117,7 @@ export default function CheckoutPage() {
 
           <aside className="min-w-0 flex-[1_1_300px] rounded-[28px] bg-white p-6">
             <p className="text-[13px] font-semibold text-ink-2">ĐƠN ĐĂNG KÝ</p>
-            <div className="mt-3.5 flex items-center gap-3.5"><KanjiBadge char={course.icon} color={course.color} size={52} /><div><b className="text-[17px]">{course.title}</b><p className="mt-0.5 text-[13px] text-ink-2">{course.lessonCount} bài · {course.examCount} đề thi</p></div></div>
+            <div className="mt-3.5 flex items-center gap-3.5"><KanjiBadge char={course.icon} color={course.color} size={52} /><div><b className="text-[17px]">{course.title}</b><p className="mt-0.5 text-[13px] text-ink-2">{!jft && `${course.lessonCount} bài · `}{course.examCount} đề thi</p></div></div>
             <div className="mt-4.5 flex flex-col gap-2.5 border-t border-line pt-4 text-sm">
               <div className="flex justify-between"><span className="text-ink-2">Học phí</span><span>{fmtMoney(course.price)}</span></div>
               <div className="flex justify-between"><span className="text-ink-2">Thời hạn</span><span>{course.durationMonths} tháng</span></div>

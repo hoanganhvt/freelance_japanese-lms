@@ -13,6 +13,8 @@ export interface User {
   createdAt: string
 }
 
+export type CourseCategory = 'jft' | 'tokutei' | 'other'
+
 export interface Course {
   id: ID
   slug: string
@@ -28,12 +30,18 @@ export interface Course {
   published: boolean
   highlights: string[]
   introYoutubeUrl?: string
+  category?: CourseCategory
+  japaneseTitle?: string
+  displayOrder?: number
 }
 
 export interface CourseSummary extends Course {
   lessonCount: number
   examCount: number
+  premiumExamCount: number
   questionCount: number
+  videoCount?: number
+  vocabularyCount?: number
 }
 
 export interface Lesson {
@@ -42,9 +50,11 @@ export interface Lesson {
   order: number
   title: string
   isFree: boolean
+  examBank?: true
 }
 
-export type TopicKind = 'video' | 'kanji' | 'vocab' | 'grammar' | 'listening' | 'reading' | 'exam' | 'other'
+export type TopicKind = 'video' | 'kanji' | 'vocab' | 'grammar' | 'listening' | 'reading' | 'exam' | 'knowledge' | 'other'
+export type PracticeTopicKind = Exclude<TopicKind, 'video' | 'exam' | 'knowledge' | 'other'>
 
 export interface Topic {
   id: ID
@@ -52,9 +62,11 @@ export interface Topic {
   order: number
   kind: TopicKind
   title: string
+  lessonContent?: true
 }
 
 export type ItemType = 'video' | 'quiz' | 'exam' | 'document'
+export type LessonItemType = Exclude<ItemType, 'exam'>
 
 export interface Item {
   id: ID
@@ -66,21 +78,44 @@ export interface Item {
   body?: string // type = document / mô tả video
   quizId?: ID // type = quiz
   examId?: ID // type = exam
+  examCategory?: PracticeTopicKind | null
+  vocabulary?: boolean
+}
+
+export interface CourseResource {
+  id: ID
+  courseId: ID
+  title: string
+  description: string
+  url: string
 }
 
 export type PassageStyle = 'message' | 'notice' | 'plain'
 
-/** Câu hỏi trắc nghiệm 4 lựa chọn. Chuỗi tiếng Nhật có thể chứa furigana dạng 漢字{かんじ}. */
+/** Định dạng trên khoảng ký tự UTF-16 [start, end). */
+export interface TextFormat {
+  start: number
+  end: number
+  styles: number // 1 = đậm, 2 = nghiêng, 4 = gạch chân (có thể kết hợp)
+}
+
+/** Câu hỏi trắc nghiệm 4 lựa chọn. Cú pháp furigana: {趣味（しゅみ）} hoặc 漢字{かんじ}. */
 export interface Question {
   id: ID
+  instruction?: string
+  instructionFormat?: TextFormat[]
   text: string // có thể nhiều dòng (\n)
+  textFormat?: TextFormat[]
   options: [string, string, string, string]
+  optionFormats?: [TextFormat[], TextFormat[], TextFormat[], TextFormat[]]
+  optionImageUrls?: [string, string, string, string]
   answer: number // 0..3
   explanation?: string
   imageUrl?: string
   audioUrl?: string
   audioScript?: string // lời thoại; dùng đọc TTS khi chưa có file audio
   passage?: string
+  passageFormat?: TextFormat[]
   passageStyle?: PassageStyle
   passageAuthor?: string
   section?: number // 0..3 cho đề thi JFT
@@ -103,6 +138,13 @@ export interface Quiz {
 export type ExamSource = 'manual' | 'pdf' | 'google_form'
 
 export interface ExamSection { name: string; jp: string; vi: string }
+
+export interface ExamPlacement {
+  lessonId?: ID
+  topicId?: ID
+  topicKind?: PracticeTopicKind
+  category?: PracticeTopicKind | null
+}
 
 export interface Exam {
   id: ID
@@ -275,6 +317,7 @@ export interface LessonTree extends Lesson {
 export interface CourseOutline {
   course: CourseSummary
   lessons: LessonTree[]
+  resources?: CourseResource[]
 }
 
 export interface MyCourse {
@@ -284,6 +327,15 @@ export interface MyCourse {
   daysLeft: number
   practicePercent: number
   nextLesson?: { lessonId: ID; title: string }
+}
+
+export interface StudentCourse {
+  course: CourseSummary
+  resources?: CourseResource[]
+  lessons: (Lesson & {
+    locked: boolean
+    topics: (Pick<Topic, 'id' | 'kind' | 'title'> & { items: Pick<Item, 'id' | 'title' | 'type' | 'examId' | 'examCategory'>[] })[]
+  })[]
 }
 
 export interface LessonView {

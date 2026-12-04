@@ -59,6 +59,7 @@ export const httpApi: Api = {
   },
   student: {
     myCourses: () => get('/me/courses'),
+    course: courseId => get(`/me/courses/${e(courseId)}`),
     lesson: (courseId, lessonId) => get(`/me/courses/${e(courseId)}/lessons${lessonId ? '/' + e(lessonId) : ''}`),
     saveAnswer: (quizId, questionId, choice) => put(`/me/quizzes/${e(quizId)}/answers/${e(questionId)}`, { choice }),
     submitQuiz: quizId => post(`/me/quizzes/${e(quizId)}/submit`),
@@ -82,12 +83,18 @@ export const httpApi: Api = {
     deleteTopic: id => del(`/teacher/topics/${e(id)}`),
     reorderTopics: (lessonId, ids) => put(`/teacher/lessons/${e(lessonId)}/topic-order`, { ids }),
     saveItem: input => (input.id ? patch(`/teacher/items/${e(input.id)}`, input) : post('/teacher/items', input)),
+    saveResource: input => input.id
+      ? patch(`/teacher/courses/${e(input.courseId)}/resources/${e(input.id)}`, input)
+      : post(`/teacher/courses/${e(input.courseId)}/resources`, input),
+    deleteResource: (courseId, id) => del(`/teacher/courses/${e(courseId)}/resources/${e(id)}`),
     deleteItem: id => del(`/teacher/items/${e(id)}`),
     reorderItems: (topicId, ids) => put(`/teacher/topics/${e(topicId)}/item-order`, { ids }),
     quiz: id => get(`/teacher/quizzes/${e(id)}`),
     saveQuiz: quiz => put(`/teacher/quizzes/${e(quiz.id)}`, quiz),
     exam: id => get(`/teacher/exams/${e(id)}`),
     saveExam: exam => put(`/teacher/exams/${e(exam.id)}`, exam),
+    createExam: (courseId, placement, exam) => post(`/teacher/courses/${e(courseId)}/exams`, { placement, exam }),
+    moveExam: (courseId, itemId, placement) => patch(`/teacher/courses/${e(courseId)}/exam-items/${e(itemId)}`, placement),
     importGoogleForm: url => post('/teacher/import/google-form', { url }),
     progress: courseId => get(`/teacher/courses/${e(courseId)}/progress`),
     studentAttempts: (userId, courseId) => get(`/teacher/courses/${e(courseId)}/students/${e(userId)}/attempts`),

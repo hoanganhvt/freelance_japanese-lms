@@ -1,4 +1,4 @@
-import type { Attempt, Course, Enrollment, Exam, Feedback, Item, Review, Lesson, News, PracticeProgress, Quiz, Registration, Settings, Topic, User } from './types'
+import type { Attempt, Course, CourseResource, Enrollment, Exam, Feedback, Item, Review, Lesson, News, PracticeProgress, Quiz, Registration, Settings, Topic, User } from './types'
 
 export interface DB {
   version: number
@@ -8,6 +8,7 @@ export interface DB {
   lessons: Lesson[]
   topics: Topic[]
   items: Item[]
+  resources: CourseResource[]
   quizzes: Quiz[]
   exams: Exam[]
   enrollments: Enrollment[]

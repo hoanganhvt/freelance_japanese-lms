@@ -76,7 +76,7 @@ export default function SettingsPage() {
             {(['youtube', 'tiktok', 'facebook'] as const).map(p => (
               <div key={p} className="flex flex-wrap items-end gap-3 rounded-2xl bg-cream p-4">
                 <SocialIcon platform={p} size={44} />
-                <Field label={`Link ${SOCIAL[p].name}`} className="min-w-[240px] flex-[2]">{id => <Input id={id} placeholder={p === 'youtube' ? 'https://www.youtube.com/@kenh' : p === 'tiktok' ? 'https://www.tiktok.com/@kenh' : 'https://www.facebook.com/trang'} value={social(p).url} onChange={e => setSocial(p, { url: e.target.value.trim() })} />}</Field>
+                <Field label={`Link ${SOCIAL[p].name}`} hint={p === 'facebook' ? 'Nút “Nâng cấp khóa học” mở fanpage này. Để trống để dùng liên kết Facebook mặc định.' : undefined} className="min-w-[240px] flex-[2]">{id => <Input id={id} placeholder={p === 'youtube' ? 'https://www.youtube.com/@kenh' : p === 'tiktok' ? 'https://www.tiktok.com/@kenh' : 'https://www.facebook.com/trang'} value={social(p).url} onChange={e => setSocial(p, { url: e.target.value.trim() })} />}</Field>
                 <Field label={p === 'youtube' ? 'Người đăng ký' : p === 'tiktok' ? 'Người theo dõi' : 'Thành viên / lượt thích'} className="min-w-[130px] flex-1">{id => <Input id={id} maxLength={30} placeholder="VD: 9.750" value={social(p).count} onChange={e => setSocial(p, { count: e.target.value })} />}</Field>
                 <Field label="Mô tả ngắn" className="min-w-[220px] flex-[2]">{id => <Input id={id} maxLength={100} placeholder={p === 'youtube' ? '244 video · 1,37 tr lượt xem' : p === 'tiktok' ? '116.900 lượt thích' : '3 fanpage'} value={social(p).detail} onChange={e => setSocial(p, { detail: e.target.value })} />}</Field>
               </div>

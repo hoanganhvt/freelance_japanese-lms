@@ -1,6 +1,6 @@
 import type {
-  Attempt, AttemptWithExam, CourseOutline, CourseSummary, Course, Enrollment, Exam, Feedback, FeedbackStatus, ImportResult, PublicReview, Review, ReviewStatus, Item, Lesson,
-  LessonView, MyCourse, News, ProgressRow, Quiz, Registration, RegistrationStatus, Settings, StudentRow, Topic, User, ID,
+  Attempt, AttemptWithExam, CourseOutline, CourseSummary, Course, Enrollment, Exam, ExamPlacement, Feedback, FeedbackStatus, ImportResult, PublicReview, Review, ReviewStatus, Item, Lesson,
+  CourseResource, LessonView, MyCourse, News, ProgressRow, Quiz, Registration, RegistrationStatus, Settings, StudentCourse, StudentRow, Topic, User, ID,
 } from './types'
 
 /** Hợp đồng API. Bản mock (localStorage) và bản HTTP (Cloudflare Workers) đều triển khai interface này. */
@@ -25,6 +25,7 @@ export interface Api {
   }
   student: {
     myCourses(): Promise<MyCourse[]>
+    course(courseId: ID): Promise<StudentCourse>
     lesson(courseId: ID, lessonId?: ID): Promise<LessonView>
     saveAnswer(quizId: ID, questionId: ID, choice: number): Promise<void>
     submitQuiz(quizId: ID): Promise<void>
@@ -49,13 +50,17 @@ export interface Api {
     saveTopic(input: Partial<Topic> & { lessonId: ID }): Promise<Topic>
     deleteTopic(id: ID): Promise<void>
     reorderTopics(lessonId: ID, ids: ID[]): Promise<void>
-    saveItem(input: Partial<Item> & { topicId: ID }): Promise<Item>
+    saveItem(input: Partial<Item> & { lessonId?: ID }): Promise<Item>
     deleteItem(id: ID): Promise<void>
     reorderItems(topicId: ID, ids: ID[]): Promise<void>
+    saveResource(input: Omit<CourseResource, 'id'> & { id?: ID }): Promise<CourseResource>
+    deleteResource(courseId: ID, id: ID): Promise<void>
     quiz(id: ID): Promise<Quiz>
     saveQuiz(quiz: Quiz): Promise<Quiz>
     exam(id: ID): Promise<Exam>
     saveExam(exam: Exam): Promise<Exam>
+    createExam(courseId: ID, placement: ExamPlacement, exam: Omit<Exam, 'courseId'>): Promise<Exam>
+    moveExam(courseId: ID, itemId: ID, placement: ExamPlacement): Promise<Item>
     importGoogleForm(url: string): Promise<ImportResult>
     progress(courseId: ID): Promise<ProgressRow[]>
     studentAttempts(userId: ID, courseId: ID): Promise<AttemptWithExam[]>

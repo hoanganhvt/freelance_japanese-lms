@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { cx, youtubeId } from '@/lib/utils'
 import { Icon } from './Icon'
 import { Lines, readingOf } from './Furigana'
-import type { PassageStyle } from '@/api/types'
+import type { PassageStyle, TextFormat } from '@/api/types'
 
 export function YouTubeEmbed({ url, title }: { url?: string; title: string }) {
   const id = youtubeId(url)
@@ -138,23 +138,23 @@ export function AudioPlayer({
   )
 }
 
-export function PassageCard({ text, style = 'plain', author, furigana = true, variant = 'lesson' }: { text: string; style?: PassageStyle; author?: string; furigana?: boolean; variant?: 'lesson' | 'exam' }) {
+export function PassageCard({ text, format, style = 'plain', author, furigana = true, variant = 'lesson' }: { text: string; format?: TextFormat[]; style?: PassageStyle; author?: string; furigana?: boolean; variant?: 'lesson' | 'exam' }) {
   if (style === 'message') {
     return (
       <div className={cx('w-full rounded-2xl border-2 border-[#9bc27a] p-4 font-jp text-[15px] leading-[1.9]', variant === 'exam' ? 'bg-[var(--ex-panel)]' : 'bg-[#fffdf5]')}>
         <div className="mb-1.5 flex items-center gap-2.5"><span className="flex size-9 items-center justify-center rounded-full bg-sky font-bold text-white">{(author || '友')[0]}</span><b className="text-base">{author || '友達'}</b></div>
-        <Lines text={text} show={furigana} />
+        <Lines text={text} format={format} show={furigana} />
       </div>
     )
   }
   if (style === 'notice') {
     return (
       <figure className={cx('m-0 w-full rounded-md border-[3px] border-double p-4 text-center font-jp text-[15px] leading-[1.9]', variant === 'exam' ? 'border-[var(--ex-opt-line)] bg-[var(--ex-panel)]' : 'border-[#22a45d] bg-[#fbfdf7]')}>
-        <Lines text={text} show={furigana} />
+        <Lines text={text} format={format} show={furigana} />
       </figure>
     )
   }
-  return <div className="w-full rounded-2xl bg-cream p-4 font-jp text-[15px] leading-[1.9]"><Lines text={text} show={furigana} /></div>
+  return <div className="w-full rounded-2xl bg-cream p-4 font-jp text-[15px] leading-[1.9]"><Lines text={text} format={format} show={furigana} /></div>
 }
 
 export function ZoomImage({ src, alt, variant = 'lesson' }: { src: string; alt: string; variant?: 'lesson' | 'exam' }) {

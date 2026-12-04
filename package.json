@@ -8,6 +8,7 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "typecheck": "cf workers types && tsc --noEmit",
+    "test:course-exams": "esbuild ./scripts/check-course-exams.ts --bundle --platform=node --format=esm --external:react --external:react-dom --outfile=.cloudflare/tests/course-exams.mjs && node .cloudflare/tests/course-exams.mjs",
     "prepare:deploy": "esbuild ./scripts/prepare-deploy.ts --bundle --platform=node --format=esm --outfile=.lms-prepare.mjs && node .lms-prepare.mjs"
   },
   "dependencies": {

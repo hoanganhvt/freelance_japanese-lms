@@ -16,12 +16,14 @@ import TrialPage from '@/pages/public/TrialPage'
 import NotFound from '@/pages/public/NotFound'
 
 const DashboardPage = lazy(() => import('@/pages/student/DashboardPage'))
+const StudentCoursePage = lazy(() => import('@/pages/student/StudentCoursePage'))
 const LessonPage = lazy(() => import('@/pages/student/LessonPage'))
 const ExamPage = lazy(() => import('@/pages/student/ExamPage'))
 const ResultsPage = lazy(() => import('@/pages/student/ResultsPage'))
 const ProfilePage = lazy(() => import('@/pages/student/ProfilePage'))
 
 const ContentPage = lazy(() => import('@/pages/teacher/ContentPage'))
+const CourseExamsPage = lazy(() => import('@/pages/teacher/CourseExamsPage'))
 const ImportPage = lazy(() => import('@/pages/teacher/ImportPage'))
 const ProgressPage = lazy(() => import('@/pages/teacher/ProgressPage'))
 const ExamEditorPage = lazy(() => import('@/pages/teacher/ExamEditorPage'))
@@ -80,7 +82,7 @@ export default function App() {
                   <Route path="ket-qua" element={<ResultsPage />} />
                   <Route path="ho-so" element={<ProfilePage />} />
                 </Route>
-                <Route path="hoc/khoa-hoc/:courseId" element={<RequireRole roles={['student']}><LessonPage /></RequireRole>} />
+                <Route path="hoc/khoa-hoc/:courseId" element={<RequireRole roles={['student']}><StudentCoursePage /></RequireRole>} />
                 <Route path="hoc/khoa-hoc/:courseId/bai/:lessonId" element={<RequireRole roles={['student']}><LessonPage /></RequireRole>} />
                 <Route path="hoc/de-thi/:examId" element={<RequireRole key="r-exam" roles={['student']}><ExamPage key="exam" /></RequireRole>} />
                 <Route path="hoc/ket-qua/:attemptId" element={<RequireRole key="r-review" roles={['student', 'teacher', 'admin']}><ExamPage key="review" review /></RequireRole>} />
@@ -88,6 +90,7 @@ export default function App() {
 
                 <Route path="giao-vien" element={<RequireRole roles={['teacher', 'admin']}><DashLayout title="GIÁO VIÊN" items={TEACHER_NAV} /></RequireRole>}>
                   <Route index element={<ContentPage />} />
+                  <Route path="khoa-hoc/:courseId/de-thi" element={<CourseExamsPage />} />
                   <Route path="import" element={<ImportPage />} />
                   <Route path="hoc-vien" element={<ProgressPage />} />
                   <Route path="de-thi/:examId" element={<ExamEditorPage />} />
@@ -97,6 +100,8 @@ export default function App() {
                   <Route index element={<StudentsPage />} />
                   <Route path="thanh-toan" element={<PaymentsPage />} />
                   <Route path="khoa-hoc" element={<CoursesAdminPage />} />
+                  <Route path="khoa-hoc/noi-dung" element={<ContentPage admin />} />
+                  <Route path="khoa-hoc/:courseId/de-thi" element={<CourseExamsPage admin />} />
                   <Route path="tin-tuc" element={<NewsAdminPage />} />
                   <Route path="import" element={<ImportPage />} />
                   <Route path="de-thi/:examId" element={<ExamEditorPage />} />

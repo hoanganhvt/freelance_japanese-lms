@@ -15,7 +15,7 @@ function load(): DB {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as DB
-      if (parsed.version === 1) { parsed.feedbacks ??= []; parsed.reviews ??= []; return parsed }
+      if (parsed.version === 1) { parsed.feedbacks ??= []; parsed.reviews ??= []; parsed.resources ??= []; return parsed }
     }
   } catch { /* bỏ qua, tạo lại dữ liệu mẫu */ }
   const fresh = createSeed()

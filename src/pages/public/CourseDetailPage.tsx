@@ -1,24 +1,60 @@
-import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '@/api'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
 import { useAuth } from '@/lib/auth'
-import { ErrorBox, LinkButton, PageLoading, Badge } from '@/components/ui'
+import { ErrorBox, LinkButton, PageLoading, Badge, btnClass } from '@/components/ui'
+import { CourseTopicGrid, PRACTICE_SECTIONS, publicPracticeItems } from '@/components/CourseTopics'
+import { CourseExamList } from '@/components/CourseExamList'
+import { useFanpageUrl } from '@/components/Social'
 import { Icon } from '@/components/Icon'
 import { YouTubeEmbed } from '@/components/media'
 import { TOPIC_META, cx, fmtMoney } from '@/lib/utils'
+import { courseCategory } from '@/lib/courseCatalog'
+import { matchesPracticeSection, topicDisplayTitle } from '@/lib/courseExams'
+import { ProgramCurriculum } from '@/components/Curriculum'
+
+const ITEM_LABEL = { video: 'Video', exam: 'Đề thi', quiz: 'Bài tập', document: 'Tài liệu' }
 
 export default function CourseDetailPage() {
   const { slug = '' } = useParams()
+  const [params] = useSearchParams()
   const { user } = useAuth()
+  const fanpageUrl = useFanpageUrl()
   const { data, error, loading, reload } = useAsync(() => api.pub.course(slug), [slug])
+  const myCourses = useAsync(() => user?.role === 'student' && data && courseCategory(data.course) !== 'other'
+    ? api.student.myCourses() : Promise.resolve([]), [user?.id, data?.course.id])
   const [open, setOpen] = useState<string | null>(null)
+  const selected = PRACTICE_SECTIONS.find(section => section.kind === params.get('phan'))
+  const showExams = params.get('phan') === 'de-thi' || selected?.kind === 'exam'
+  const showLessons = params.get('phan') === 'bai-hoc'
+  useEffect(() => {
+    if (!data || courseCategory(data.course) !== 'other') return
+    if (!loading && selected && !showExams) document.getElementById('chuyen-de')?.scrollIntoView({ block: 'start' })
+    if (!loading && (showExams || showLessons)) document.getElementById('noi-dung-khoa-hoc')?.scrollIntoView({ block: 'start' })
+  }, [data, loading, selected, showExams, showLessons, slug])
   useDocumentTitle(data?.course.title)
   if (loading) return <PageLoading />
   if (error) return <ErrorBox error={error} onRetry={reload} />
   const { course: c, lessons } = data!
+  if (courseCategory(c) !== 'other') {
+    const enrolled = user?.role === 'student' && myCourses.data?.some(entry =>
+      entry.course.id === c.id && entry.status !== 'expired' && Date.parse(entry.enrollment.startDate) <= Date.now())
+    return <ProgramCurriculum course={c} lessons={lessons} resources={data!.resources} path={`/khoa-hoc/${slug}`} home="/" enrolled={enrolled}
+      actionFor={(lesson, item, section) => {
+        if (!enrolled && !lesson.isFree) return `/dang-ky/${slug}`
+        if (item.examId) {
+          const exam = `/hoc/de-thi/${encodeURIComponent(item.examId)}?khoa=${encodeURIComponent(c.id)}&phan=${section}`
+          return user?.role === 'student' ? exam : `/dang-nhap?next=${encodeURIComponent(exam)}`
+        }
+        const lessonPath = user?.role === 'student' ? `/hoc/khoa-hoc/${c.id}/bai/${lesson.id}` : `/hoc-thu/${slug}`
+        return `${lessonPath}?muc=${encodeURIComponent(item.id)}`
+      }} />
+  }
   const freeLesson = lessons.find(l => l.isFree)
   const openId = open ?? freeLesson?.id ?? lessons[0]?.id
+  const practice = publicPracticeItems(lessons)
+  const selectedItems = selected && !showExams ? practice.filter(item => matchesPracticeSection(selected.kind, item)) : []
 
   return (
     <>
@@ -29,6 +65,7 @@ export default function CourseDetailPage() {
             <div className="min-w-0 flex-[999_1_560px]">
               {freeLesson && <Badge tone="red">Bài {freeLesson.order} học thử miễn phí</Badge>}
               <h1 className="mt-3.5 text-[38px] font-extrabold leading-[1.08] tracking-[-1.6px] sm:text-[48px]">{c.title}</h1>
+              {c.japaneseTitle && <p lang="ja" className="mt-2 font-jp font-semibold text-cta-deep">{c.japaneseTitle}</p>}
               <p className="mt-4 max-w-[640px] text-lg leading-relaxed text-[#4a4a4f]">{c.description}</p>
               <div className="mt-7 grid max-w-[680px] gap-3 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))]">
                 {[[c.lessonCount, 'bài học'], [c.examCount, 'đề thi thử'], [c.questionCount, 'câu trắc nghiệm'], [`${c.durationMonths} tháng`, 'thời hạn học']].map(([v, l]) => (
@@ -48,6 +85,9 @@ export default function CourseDetailPage() {
               <p className="mt-1 text-sm text-ink-2">Thanh toán 1 lần qua mã QR ngân hàng</p>
               <LinkButton to={`/dang-ky/${c.slug}`} size="lg" className="mt-4 w-full">Đăng ký & thanh toán</LinkButton>
               {freeLesson && <LinkButton to={user?.role === 'student' ? `/hoc/khoa-hoc/${c.id}/bai/${freeLesson.id}` : `/hoc-thu/${c.slug}`} variant="secondary" size="lg" className="mt-2.5 w-full">Học thử Bài {freeLesson.order} miễn phí</LinkButton>}
+              <a href={fanpageUrl} target="_blank" rel="noreferrer" className={btnClass('outline', 'md', 'mt-2.5 w-full')}>
+                Nâng cấp gói khóa học <Icon name="external" size={16} />
+              </a>
               <ul className="mt-5 flex flex-col gap-2.5 text-sm text-[#4a4a4f]">
                 {[`Truy cập ${c.durationMonths} tháng tính từ ngày được cấp tài khoản`, 'Học bài nào trước cũng được, không khoá bài', ...c.highlights].map(h => (
                   <li key={h} className="flex gap-2.5"><Icon name="check" size={18} strokeWidth={2.4} className="shrink-0 text-ok" />{h}</li>
@@ -58,9 +98,55 @@ export default function CourseDetailPage() {
         </div>
       </div>
 
-      <section className="mx-auto flex max-w-[1200px] flex-wrap gap-10 px-6 pb-24 pt-14">
+        <section className="mx-auto max-w-[1200px] px-6 pt-12" aria-labelledby="practice-preview">
+          <h2 id="practice-preview" className="mb-4 text-2xl font-extrabold tracking-tight">Luyện tập theo chuyên đề</h2>
+          <CourseTopicGrid entries={practice} linkFor={kind => `?phan=${kind}`} />
+          {selected && !showExams && (
+            <div id="chuyen-de" className="mt-5 scroll-mt-36 rounded-2xl border border-line bg-cream p-4 sm:p-6">
+              <h3 className="text-lg font-extrabold">{selected.title}</h3>
+              {selectedItems.length ? (
+                <ul className="mt-3 divide-y divide-line">
+                  {selectedItems.map(item => {
+                    const trialPath = item.lesson.isFree && (user?.role === 'student'
+                      ? `/hoc/khoa-hoc/${c.id}/bai/${item.lesson.id}`
+                      : item.lesson.id === freeLesson?.id && `/hoc-thu/${c.slug}`)
+                    return (
+                      <li key={item.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+                        <div className="min-w-0">
+                          <p className="break-words text-sm font-bold">{item.title}</p>
+                          <p className="mt-1 text-xs text-ink-2">Bài {item.lesson.order} · {item.lesson.title} · {ITEM_LABEL[item.type]}</p>
+                        </div>
+                        {trialPath ? (
+                          <Link to={`${trialPath}?muc=${encodeURIComponent(item.id)}`} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-cta-deep">
+                            Học thử <Icon name="arrow-right" size={16} />
+                          </Link>
+                        ) : !item.lesson.isFree && <Badge>Cần đăng ký</Badge>}
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : <p className="mt-2 text-sm text-ink-2">Khóa học chưa có bài riêng trong chuyên đề này.</p>}
+            </div>
+          )}
+        </section>
+
+      <section id="noi-dung-khoa-hoc" className="mx-auto flex max-w-[1200px] scroll-mt-24 flex-wrap gap-10 px-6 pt-12 pb-24">
         <div className="min-w-0 flex-[999_1_560px]">
-          <h2 className="text-[32px] font-extrabold tracking-[-1px]">Nội dung khoá học</h2>
+          <nav aria-label="Nội dung khóa học" className="mb-4 flex flex-wrap gap-2">
+            <Link to="?phan=bai-hoc" aria-current={!showExams ? 'page' : undefined} className={btnClass(showExams ? 'outline' : 'dark')}>Bài học</Link>
+            <Link to="?phan=de-thi" aria-current={showExams ? 'page' : undefined} className={btnClass(showExams ? 'dark' : 'outline')}>Bài thi</Link>
+          </nav>
+          <h2 className="text-[32px] font-extrabold tracking-[-1px]">{showExams ? selected?.title ?? 'Bài thi' : 'Nội dung khoá học'}</h2>
+          {showExams ? (
+            <div className="mt-4">
+              <CourseExamList key={`${c.id}:${selected?.kind ?? ''}`} lessons={lessons} actionFor={(lesson, item) => {
+                const path = user?.role === 'student' ? `/hoc/khoa-hoc/${c.id}/bai/${lesson.id}` : `/hoc-thu/${c.slug}`
+                return lesson.isFree
+                  ? <LinkButton to={`${path}?muc=${encodeURIComponent(item.id)}`} variant="outline" aria-label={`Học thử ${item.title}`}>Học thử</LinkButton>
+                  : <Badge>Cần đăng ký</Badge>
+              }} />
+            </div>
+          ) : <>
           <p className="mb-5 mt-2 text-ink-2">{lessons.length} bài học · mỗi bài chia theo chủ đề. Bấm vào bài để xem chi tiết.</p>
           <div className="flex flex-col gap-2.5">
             {lessons.map(l => {
@@ -75,12 +161,20 @@ export default function CourseDetailPage() {
                     <span className="w-4 text-center text-xl text-ink-3">{isOpen ? '−' : '+'}</span>
                   </button>
                   {isOpen && (
-                    <div className="flex flex-col gap-2 pb-4.5 pl-[70px] pr-5">
+                    <div className="flex flex-col gap-2 px-4 pb-4 sm:pr-5 sm:pl-[70px]">
                       {l.topics.map(t => (
-                        <div key={t.id} className="flex items-center gap-2.5 rounded-xl bg-cream px-3.5 py-2.5 text-sm">
-                          <span className="size-2.5 shrink-0 rounded-full" style={{ background: TOPIC_META[t.kind]?.color }} />
-                          <span className="flex-1 font-semibold"><span className="mr-1 font-jp text-xs text-ink-3">{TOPIC_META[t.kind]?.jp}</span>{t.title}</span>
-                          <span className="text-ink-2">{t.items.map(i => i.type === 'video' ? 'Video' : i.type === 'exam' ? 'Đề thi' : 'Bài tập').join(' · ')}</span>
+                        <div key={t.id} className="rounded-xl bg-cream px-3.5 py-3 text-sm">
+                          <p className="flex items-center gap-2 font-semibold"><span className="size-2.5 shrink-0 rounded-full" style={{ background: TOPIC_META[t.kind]?.color }} />{topicDisplayTitle(t)}</p>
+                          {t.items.length > 0 && (
+                            <ul className="mt-2 space-y-2 pl-4.5">
+                              {t.items.map(item => (
+                                <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                                  <span className="min-w-0 break-words">{item.title}</span>
+                                  <span className="text-xs text-ink-2">{ITEM_LABEL[item.type]}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                         </div>
                       ))}
                       {l.isFree && <LinkButton to={user?.role === 'student' ? `/hoc/khoa-hoc/${c.id}/bai/${l.id}` : `/hoc-thu/${c.slug}`} size="sm" className="mt-1.5 self-start">Vào học thử</LinkButton>}
@@ -90,6 +184,7 @@ export default function CourseDetailPage() {
               )
             })}
           </div>
+          </>}
         </div>
         <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5">
           <div className="rounded-3xl bg-cream p-6">
@@ -98,12 +193,6 @@ export default function CourseDetailPage() {
               <div className="flex gap-3"><span className="mt-1.5 size-2.5 shrink-0 rounded-full bg-cta" /><span><b className="text-ink">Ngày cấp tài khoản</b> — admin tạo tài khoản sau khi xác nhận chuyển khoản.</span></div>
               <div className="flex gap-3"><span className="mt-1.5 size-2.5 shrink-0 rounded-full bg-gold" /><span><b className="text-ink">{c.durationMonths} tháng học</b> — toàn quyền truy cập video, bài tập, đề thi.</span></div>
               <div className="flex gap-3"><span className="mt-1.5 size-2.5 shrink-0 rounded-full bg-ink-3" /><span><b className="text-ink">Hết hạn</b> — khoá học tự đóng, bài học thử vẫn mở.</span></div>
-            </div>
-          </div>
-          <div className="rounded-3xl bg-cream p-6">
-            <h3 className="mb-3 text-lg font-bold">Mỗi bài học gồm</h3>
-            <div className="flex flex-wrap gap-2">
-              {['kanji', 'vocab', 'grammar', 'listening', 'reading', 'exam'].map(k => <span key={k} className="rounded-full bg-white px-3 py-1.5 text-[13px] font-semibold"><span className="font-jp">{TOPIC_META[k].jp}</span> {TOPIC_META[k].label}</span>)}
             </div>
           </div>
         </div>

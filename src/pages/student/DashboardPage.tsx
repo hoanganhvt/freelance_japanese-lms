@@ -7,6 +7,7 @@ import { useAuth, useSettings } from '@/lib/auth'
 import { Badge, Button, Empty, ErrorBox, Field, KanjiBadge, LinkButton, Modal, PageLoading, Progress, Segmented, Textarea, errMsg, useToast } from '@/components/ui'
 import { StarPicker, Stars } from '@/components/Reviews'
 import { cx, fmtDate } from '@/lib/utils'
+import { courseCategory } from '@/lib/courseCatalog'
 
 const STATUS: Record<EnrollmentStatus, { label: string; tone: 'green' | 'amber' | 'gray' }> = {
   active: { label: 'Đang học', tone: 'green' },
@@ -82,29 +83,35 @@ export default function DashboardPage() {
       {mine.data!.length === 0 ? (
         <div className="mt-7"><Empty icon="book" title="Bạn chưa có khoá học nào">Sau khi admin xác nhận thanh toán, khoá học sẽ xuất hiện ở đây. <Link to="/khoa-hoc" className="font-semibold text-cta">Xem khoá học</Link></Empty></div>
       ) : (
-        <div className="mt-6 grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(340px,1fr))]">
+        <div className="mt-6 grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))]">
           {list.map(m => {
             const exp = m.status === 'expired'
+            const jft = courseCategory(m.course) === 'jft'
             const used = Math.min(100, Math.round(((Date.now() - new Date(m.enrollment.startDate).getTime()) / (new Date(m.enrollment.endDate).getTime() - new Date(m.enrollment.startDate).getTime())) * 100))
             return (
               <article key={m.enrollment.id} className={cx('rounded-[28px] bg-white p-6', exp && 'opacity-75')}>
                 <div className="flex items-center gap-3.5">
                   <KanjiBadge char={m.course.icon} color={exp ? '#86868b' : m.course.color} size={48} />
-                  <div className="min-w-0 flex-1"><h2 className="text-[19px] font-extrabold">{m.course.title}</h2><p className="mt-0.5 text-[13px] text-ink-2">{m.course.lessonCount} bài · {m.course.examCount} đề thi</p></div>
+                  <div className="min-w-0 flex-1"><h2 className="text-[19px] font-extrabold">{m.course.title}</h2><p className="mt-0.5 text-[13px] text-ink-2">{!jft && `${m.course.lessonCount} bài · `}{m.course.examCount} đề thi</p></div>
                   <Badge tone={STATUS[m.status].tone}>{STATUS[m.status].label}</Badge>
                 </div>
-                <div className="mt-5">
+                {!jft && <div className="mt-5">
                   <div className="flex justify-between text-[13px]"><span className="text-ink-2">Luyện tập đã làm</span><b>{m.practicePercent}%</b></div>
                   <Progress value={m.practicePercent} className="mt-1.5" />
-                </div>
+                </div>}
                 <div className="mt-3.5">
                   <div className="flex justify-between text-[13px]"><span className="text-ink-2">{exp ? 'Thời hạn' : 'Thời gian còn lại'}</span><b className={cx(m.status === 'expiring' && 'text-[#b45309]', exp && 'text-ink-2')}>{exp ? 'Đã hết hạn' : `Còn ${m.daysLeft} ngày`}</b></div>
                   <Progress value={used} className="mt-1.5" color={exp ? 'bg-[#c7c7cc]' : m.status === 'expiring' ? 'bg-[#f59e0b]' : 'bg-coral'} />
                   <p className="mt-1.5 text-xs text-ink-3">Cấp quyền {fmtDate(m.enrollment.startDate)} → hết hạn {fmtDate(m.enrollment.endDate)}</p>
                 </div>
-                <div className="mt-5 flex items-center gap-3">
-                  {exp ? <LinkButton to={`/dang-ky/${m.course.slug}`} variant="secondary" size="sm">Đăng ký lại</LinkButton> : <LinkButton to={`/hoc/khoa-hoc/${m.course.id}${m.nextLesson ? '/bai/' + m.nextLesson.lessonId : ''}`} size="sm">Tiếp tục học</LinkButton>}
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-ink-2">{exp ? 'Kết quả cũ vẫn được lưu' : m.nextLesson ? `Tiếp: ${m.nextLesson.title}` : ''}</span>
+                <div className="mt-5 flex flex-wrap items-center gap-3">
+                  {exp ? <LinkButton to={`/dang-ky/${m.course.slug}`} variant="secondary" size="sm">Đăng ký lại</LinkButton> : (
+                    <>
+                      <LinkButton to={`/hoc/khoa-hoc/${m.course.id}`} size="sm">Vào khóa học</LinkButton>
+                      {!jft && m.nextLesson && <LinkButton to={`/hoc/khoa-hoc/${m.course.id}/bai/${m.nextLesson.lessonId}`} variant="secondary" size="sm" title={m.nextLesson.title}>Tiếp tục học</LinkButton>}
+                    </>
+                  )}
+                  {exp && <span className="text-[13px] text-ink-2">Kết quả cũ vẫn được lưu</span>}
                 </div>
                 {(() => {
                   const r = myReview(m.course.id)
@@ -125,7 +132,7 @@ export default function DashboardPage() {
       <div className="mt-7 flex flex-wrap gap-4">
         <section className="min-w-0 flex-[999_1_560px] rounded-[28px] bg-white p-6">
           <div className="flex items-center justify-between"><h2 className="text-xl font-extrabold">Kết quả gần đây</h2><Link to="/hoc/ket-qua" className="text-sm font-semibold text-cta">Xem tất cả ›</Link></div>
-          {attempts.loading ? <PageLoading /> : !attempts.data?.length ? <p className="mt-4 text-sm text-ink-2">Chưa có bài thi nào. Vào một bài học và chọn mục "Đề thi" để bắt đầu.</p> : (
+          {attempts.loading ? <PageLoading /> : !attempts.data?.length ? <p className="mt-4 text-sm text-ink-2">Chưa có bài thi nào. Chọn một đề trong khóa học để bắt đầu.</p> : (
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[520px] border-collapse text-sm">
                 <thead><tr className="text-left text-ink-2"><th className="px-2 py-2.5 font-semibold">Bài làm</th><th className="px-2 py-2.5 font-semibold">Khoá</th><th className="px-2 py-2.5 font-semibold">Điểm</th><th className="px-2 py-2.5 font-semibold">Ngày</th><th /></tr></thead>

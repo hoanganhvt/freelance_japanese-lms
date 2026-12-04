@@ -72,12 +72,20 @@ Worker và bản demo dùng chung nghiệp vụ từ `src/api/service.ts`. D1 d�
 | POST · PATCH · DELETE | `/teacher/topics[/:id]` | `Partial<Topic>` | `Topic` |
 | PUT | `/teacher/lessons/:id/topic-order` | `{ids}` | 204 |
 | POST · PATCH · DELETE | `/teacher/items[/:id]` | `Partial<Item>` — tạo `type=quiz/exam` thì tự tạo quiz/exam rỗng | `Item` |
+| POST | `/teacher/items` | `{lessonId, type: "video" \| "document" \| "quiz", title?}` | `Item` mới trong nội dung bài học Tokutei |
+| POST · PATCH · DELETE | `/teacher/courses/:courseId/resources[/:resourceId]` | `{title, description, url}` khi thêm hoặc sửa | `CourseResource` hoặc 204 |
 | PUT | `/teacher/topics/:id/item-order` | `{ids}` | 204 |
 | GET · PUT | `/teacher/quizzes/:id` | `Quiz` | `Quiz` |
 | GET · PUT | `/teacher/exams/:id` | `Exam` | `Exam` |
+| POST | `/teacher/courses/:courseId/exams` | `{exam, placement: {category?, lessonId?, topicId?, topicKind?}}` với `exam` không có `courseId` | `Exam` |
+| PATCH | `/teacher/courses/:courseId/exam-items/:itemId` | `{category?, lessonId?, topicId?, topicKind?}` | `Item` sau khi cập nhật vị trí hoặc chuyên đề. |
 | POST | `/teacher/import/google-form` | `{url}` | `ImportResult` |
 | GET | `/teacher/courses/:id/progress` | | `ProgressRow[]` |
 | GET | `/teacher/courses/:courseId/students/:userId/attempts` | | `AttemptWithExam[]` |
+
+Ôn JFT lưu chuyên đề theo đề trong khóa. `category` nhận `vocab`, `kanji`, `grammar`, `listening`, `reading` hoặc `null`. Đề mới mặc định chỉ xuất hiện trong Luyện full đề (Tất cả). Đổi `category` giữ nguyên bài học gốc và quyền truy cập. Tokutei gom mọi đề trong mục Đề mô phỏng của khóa. Tham số vị trí cũ `lessonId`, `topicId` và `topicKind` vẫn hỗ trợ các khóa dùng cây bài học.
+
+Tokutei trả về `resources` trong thông tin khóa. Tài liệu của khóa đã xuất bản có thể xem trên trang giới thiệu. `videoCount` đếm video YouTube có liên kết hợp lệ. `vocabularyCount` đếm bộ bài tập được đánh dấu từ vựng.
 
 **Import Google Form**: Worker đọc câu hỏi có bốn lựa chọn từ trang `viewform` công khai. Giáo viên kiểm tra nội dung và chọn đáp án trước khi xuất bản.
 **Import PDF**: tách chữ chạy ngay trên trình duyệt (`src/lib/parseExam.ts`, pdf.js). PDF scan cần OCR — có thể thêm endpoint OCR sau.

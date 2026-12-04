@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { lazy, useEffect, useMemo, useState } from 'react'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, ApiError } from '@/api'
 import type { Item, LessonView, PracticeProgress } from '@/api/types'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
@@ -7,13 +7,19 @@ import { useAuth, useSettings } from '@/lib/auth'
 import { StudentHeader } from '@/layouts/StudentLayout'
 import { Badge, Button, ErrorBox, LinkButton, Logo, PageLoading, errMsg, useToast } from '@/components/ui'
 import { Icon } from '@/components/Icon'
+import { SocialWidget } from '@/components/Social'
 import { YouTubeEmbed } from '@/components/media'
-import { QuizRunner } from '@/components/QuizRunner'
 import { TOPIC_META, cx } from '@/lib/utils'
+import { examCategory, topicDisplayTitle } from '@/lib/courseExams'
+import { courseCategory } from '@/lib/courseCatalog'
+import { practiceAnswers } from '@/lib/practiceQuiz'
+
+const ExamPage = lazy(() => import('./ExamPage'))
 
 export default function LessonPage({ trial = false }: { trial?: boolean }) {
   const { slug = '', courseId = '', lessonId } = useParams()
   const [sp, setSp] = useSearchParams()
+  const { pathname } = useLocation()
   const nav = useNavigate()
   const { user } = useAuth()
   const s = useSettings()
@@ -21,16 +27,17 @@ export default function LessonPage({ trial = false }: { trial?: boolean }) {
   const view = useAsync<LessonView>(() => (trial ? api.pub.trialLesson(slug) : api.student.lesson(courseId, lessonId)), [trial, slug, courseId, lessonId])
   const [furigana, setFurigana] = useState(() => localStorage.getItem('jlms-furi') !== '0')
   const [localProg, setLocalProg] = useState<Record<string, PracticeProgress>>({})
-  const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState(false)
   useEffect(() => { localStorage.setItem('jlms-furi', furigana ? '1' : '0') }, [furigana])
   useEffect(() => { setLocalProg({}); setMenu(false) }, [slug, courseId, lessonId])
-  useDocumentTitle(view.data ? `${view.data.lesson.title} · ${view.data.course.title}` : 'Bài học')
+  const doingQuiz = sp.get('lam-bai') === '1'
+  useEffect(() => { if (!doingQuiz) setFurigana(localStorage.getItem('jlms-furi') !== '0') }, [doingQuiz])
+  useDocumentTitle(doingQuiz ? undefined : view.data ? `${view.data.lesson.title} · ${view.data.course.title}` : 'Bài học')
 
   const v = view.data
   const local = trial || v?.access === 'trial' // tiến độ học thử chỉ lưu tạm trên máy
   const progress = local ? localProg : v?.progress || {}
-  const items = useMemo(() => v?.lesson.topics.flatMap(t => t.items.map(i => ({ ...i, kind: t.kind, topicTitle: t.title }))) || [], [v])
+  const items = useMemo(() => v?.lesson.topics.flatMap(t => t.items.map(i => ({ ...i, kind: t.kind, topicTitle: topicDisplayTitle(t) }))) || [], [v])
   const current = items.find(i => i.id === sp.get('muc')) || items.find(i => i.type === 'quiz' && !(progress[i.quizId!]?.submitted)) || items[0]
 
   if (view.loading) return <Shell trial={trial}><PageLoading /></Shell>
@@ -39,48 +46,61 @@ export default function LessonPage({ trial = false }: { trial?: boolean }) {
     return (
       <Shell trial={trial}>
         <ErrorBox error={view.error} onRetry={expired ? undefined : view.reload} />
+        {trial && <div className="flex justify-center"><LinkButton to={`/khoa-hoc/${slug}`} variant="secondary">Về khóa học</LinkButton></div>}
         {expired && <div className="flex justify-center gap-3"><LinkButton to="/hoc" variant="secondary">Khoá học của tôi</LinkButton><LinkButton to="/khoa-hoc">Đăng ký khoá học</LinkButton></div>}
       </Shell>
     )
+  }
+  if (v && courseCategory(v.course) === 'jft') {
+    const item = items.find(i => i.id === sp.get('muc') && i.type === 'exam' && i.examId)
+    const section = item ? examCategory(item, item) ?? 'exam' : 'exam'
+    const list = trial ? `/khoa-hoc/${v.course.slug}` : `/hoc/khoa-hoc/${encodeURIComponent(v.course.id)}`
+    const target = item?.examId && user?.role === 'student'
+      ? `/hoc/de-thi/${encodeURIComponent(item.examId)}?khoa=${encodeURIComponent(v.course.id)}&phan=${section}`
+      : `${list}?phan=${section}`
+    return <Navigate to={target} replace />
   }
 
   const quizPercent = (quizId: string) => {
     const qz = v!.quizzes[quizId]
     const p = progress[quizId]
-    return qz && qz.questions.length ? Math.round((Object.keys(p?.answers || {}).length / qz.questions.length) * 100) : 0
+    return qz && qz.questions.length ? Math.round((Object.keys(practiceAnswers(qz, p?.answers)).length / qz.questions.length) * 100) : 0
   }
   const lessonQuizzes = items.filter(i => i.quizId).map(i => i.quizId!)
-  const lessonTotals = lessonQuizzes.reduce((acc, q) => { const qz = v!.quizzes[q]; if (qz) { acc.t += qz.questions.length; acc.d += Object.keys(progress[q]?.answers || {}).length } return acc }, { t: 0, d: 0 })
+  const lessonTotals = lessonQuizzes.reduce((acc, q) => { const qz = v!.quizzes[q]; if (qz) { acc.t += qz.questions.length; acc.d += Object.keys(practiceAnswers(qz, progress[q]?.answers)).length } return acc }, { t: 0, d: 0 })
   const currentLessonPct = lessonTotals.t ? Math.round((lessonTotals.d / lessonTotals.t) * 100) : 0
 
   function setProg(quizId: string, p: PracticeProgress) {
     if (local) setLocalProg(x => ({ ...x, [quizId]: p }))
     else view.setData(d => ({ ...d!, progress: { ...d!.progress, [quizId]: p } }))
   }
-  async function answer(item: Item, qid: string, choice: number) {
-    const qz = v!.quizzes[item.quizId!]
-    const prev = progress[item.quizId!] || { quizId: qz.id, answers: {}, submitted: false, correct: 0, total: qz.questions.length, updatedAt: '' }
-    setProg(qz.id, { ...prev, answers: { ...prev.answers, [qid]: choice } })
-    if (!local) api.student.saveAnswer(qz.id, qid, choice).catch(e => toast(errMsg(e), 'err'))
-  }
-  async function submit(item: Item) {
-    const qz = v!.quizzes[item.quizId!]
-    const prev = progress[qz.id] || { quizId: qz.id, answers: {}, submitted: false, correct: 0, total: qz.questions.length, updatedAt: '' }
-    const unanswered = qz.questions.length - Object.keys(prev.answers).length
-    if (unanswered > 0 && !window.confirm(`Còn ${unanswered} câu chưa trả lời. Vẫn nộp bài?`)) return
-    setBusy(true)
-    try {
-      if (!local) await api.student.submitQuiz(qz.id)
-      setProg(qz.id, { ...prev, submitted: true, correct: qz.questions.filter(q => prev.answers[q.id] === q.answer).length })
-    } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
-  }
-  async function reset(item: Item) {
-    const qz = v!.quizzes[item.quizId!]
-    setBusy(true)
-    try {
-      if (!local) await api.student.resetQuiz(qz.id)
-      setProg(qz.id, { quizId: qz.id, answers: {}, submitted: false, correct: 0, total: qz.questions.length, updatedAt: '' })
-    } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  const currentQuiz = current?.type === 'quiz' && current.quizId ? v!.quizzes[current.quizId] : undefined
+  const quizProgress = currentQuiz ? progress[currentQuiz.id] : undefined
+  const answered = currentQuiz ? Object.keys(practiceAnswers(currentQuiz, quizProgress?.answers)).length : 0
+  const quizPath = currentQuiz && current ? `${pathname}?muc=${encodeURIComponent(current.id)}` : pathname
+  if (currentQuiz?.questions.length && doingQuiz) {
+    const quizId = currentQuiz.id
+    const fresh = { quizId, answers: {}, submitted: false, correct: 0, total: currentQuiz.questions.length, updatedAt: '' }
+    return <ExamPage key={quizId} exercise={{
+      quiz: currentQuiz,
+      progress: quizProgress,
+      trial: local,
+      backTo: quizPath,
+      onAnswer: async (questionId, choice) => {
+        if (!local) await api.student.saveAnswer(quizId, questionId, choice)
+        const previous = quizProgress ?? fresh
+        setProg(quizId, { ...previous, answers: { ...previous.answers, [questionId]: choice } })
+      },
+      onSubmit: async answers => {
+        if (!local) await api.student.submitQuiz(quizId)
+        const correct = currentQuiz.questions.filter(q => answers[q.id] === q.answer).length
+        setProg(quizId, { ...fresh, answers, correct, submitted: true })
+      },
+      onReset: async () => {
+        if (!local) await api.student.resetQuiz(quizId)
+        setProg(quizId, fresh)
+      },
+    }} />
   }
   async function toggleWatched(item: Item) {
     const nv = !v!.watched[item.id]
@@ -89,6 +109,7 @@ export default function LessonPage({ trial = false }: { trial?: boolean }) {
   }
   const lessonHref = (id: string) => (trial ? '#' : `/hoc/khoa-hoc/${v!.course.id}/bai/${id}`)
   const meta = current ? TOPIC_META[current.kind] || TOPIC_META.other : TOPIC_META.other
+  const tokutei = !!v && courseCategory(v.course) === 'tokutei'
 
   const sidebar = (
     <nav aria-label="Nội dung khoá học" className="px-3.5 py-4.5">
@@ -132,7 +153,7 @@ export default function LessonPage({ trial = false }: { trial?: boolean }) {
   )
 
   return (
-    <Shell trial={trial} courseTitle={v!.course.title} right={
+    <Shell trial={trial} courseTitle={v!.course.title} courseId={v!.course.id} right={
       <div className="flex flex-wrap items-center gap-2.5">
         {v!.enrollment && v!.access === 'full' && <Badge tone={v!.enrollment.status === 'expiring' ? 'amber' : 'green'} className="text-[13px]">Còn {v!.enrollment.daysLeft} ngày</Badge>}
         <button onClick={() => setFurigana(!furigana)} aria-pressed={furigana} className={cx('rounded-full border px-3 py-1.5 font-jp text-[13px] font-semibold', furigana ? 'border-sky bg-[#e8f0fd] text-[#1f4fa8]' : 'border-field text-ink-2')}>ふりがな</button>
@@ -154,7 +175,7 @@ export default function LessonPage({ trial = false }: { trial?: boolean }) {
             {!current ? <p className="mt-6 rounded-[22px] bg-white p-6 text-ink-2">Bài học này chưa có nội dung.</p> : (
               <>
                 <h1 className="mt-1.5 text-[28px] font-extrabold tracking-[-1px] sm:text-[32px]">{current.type === 'quiz' ? `Luyện tập: ${current.title}` : current.title}</h1>
-                <p className="mt-1 text-sm text-ink-2"><span className="font-jp">{meta.jp}</span> {current.topicTitle}</p>
+                {!tokutei && <p className="mt-1 text-sm text-ink-2"><span className="font-jp">{meta.jp}</span> {current.topicTitle}</p>}
 
                 {current.type === 'video' && (
                   <>
@@ -170,17 +191,25 @@ export default function LessonPage({ trial = false }: { trial?: boolean }) {
 
                 {current.type === 'document' && <div className="mt-5 whitespace-pre-line rounded-[22px] bg-white p-6 leading-relaxed">{current.body}</div>}
 
-                {current.type === 'quiz' && v!.quizzes[current.quizId!] && (
-                  <QuizRunner quiz={v!.quizzes[current.quizId!]} progress={progress[current.quizId!]} furigana={furigana} busy={busy}
-                    onAnswer={(qid, c) => answer(current, qid, c)} onSubmit={() => submit(current)} onReset={() => reset(current)} />
-                )}
+                {current.type === 'quiz' && <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-[22px] bg-white p-6">
+                  {currentQuiz?.questions.length ? (
+                    <>
+                      <p className="text-sm text-ink-2">{currentQuiz.questions.length} câu hỏi · {quizProgress?.submitted
+                        ? `${quizProgress.correct}/${quizProgress.total} câu đúng`
+                        : `Đã làm ${answered} câu`}</p>
+                      <LinkButton to={`${quizPath}&lam-bai=1`} size="lg" icon="play">
+                        {quizProgress?.submitted ? 'Xem bài đã làm' : answered ? 'Tiếp tục làm bài' : 'Bắt đầu làm bài'}
+                      </LinkButton>
+                    </>
+                  ) : <p className="text-ink-2">Giáo viên chưa thêm câu hỏi cho phần này.</p>}
+                </div>}
 
                 {current.type === 'exam' && (
                   <div className="mt-5 rounded-[22px] bg-white p-6">
                     <div className="flex flex-wrap items-center gap-4">
                       <span className="flex size-14 items-center justify-center rounded-2xl bg-blush font-jp text-xl font-bold text-cta">模</span>
                       <div className="min-w-[200px] flex-1"><b className="text-lg">{current.title}</b><p className="text-sm text-ink-2">Giao diện thi CBT: đồng hồ, 4 phần, nghe giới hạn lượt. Nộp bài là có điểm + đáp án.</p></div>
-                      {user?.role === 'student' ? <LinkButton to={`/hoc/de-thi/${current.examId}`} size="lg">Bắt đầu làm bài</LinkButton> : <Button size="lg" onClick={() => nav(`/dang-nhap?next=${encodeURIComponent(location.pathname)}`)}>Đăng nhập để làm đề</Button>}
+                      {user?.role === 'student' ? <LinkButton to={`/hoc/de-thi/${current.examId}?khoa=${encodeURIComponent(v!.course.id)}`} size="lg">Bắt đầu làm bài</LinkButton> : <Button size="lg" onClick={() => nav(`/dang-nhap?next=${encodeURIComponent(location.pathname)}`)}>Đăng nhập để làm đề</Button>}
                     </div>
                   </div>
                 )}
@@ -207,7 +236,7 @@ export default function LessonPage({ trial = false }: { trial?: boolean }) {
   )
 }
 
-function Shell({ trial, children, courseTitle, right }: { trial: boolean; children: React.ReactNode; courseTitle?: string; right?: React.ReactNode }) {
+function Shell({ trial, children, courseTitle, courseId, right }: { trial: boolean; children: React.ReactNode; courseTitle?: string; courseId?: string; right?: React.ReactNode }) {
   const { user } = useAuth()
   const s = useSettings()
   if (trial && user?.role !== 'student') {
@@ -221,6 +250,7 @@ function Shell({ trial, children, courseTitle, right }: { trial: boolean; childr
           </div>
         </header>
         {children}
+        <SocialWidget />
       </div>
     )
   }
@@ -229,11 +259,12 @@ function Shell({ trial, children, courseTitle, right }: { trial: boolean; childr
       <StudentHeader>
         <div className="flex flex-1 flex-wrap items-center gap-3">
           <Link to="/hoc" className="text-sm font-semibold text-ink-2 hover:text-ink">Khoá học của tôi</Link>
-          {courseTitle && <><span className="text-field">/</span><b className="text-[15px]">{courseTitle}</b></>}
+          {courseTitle && courseId && <><span className="text-field">/</span><Link to={`/hoc/khoa-hoc/${encodeURIComponent(courseId)}`} className="text-[15px] font-bold hover:text-cta">{courseTitle}</Link></>}
           <div className="ml-auto">{right}</div>
         </div>
       </StudentHeader>
       {children}
+      <SocialWidget />
     </div>
   )
 }

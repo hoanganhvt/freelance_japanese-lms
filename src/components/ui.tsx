@@ -147,10 +147,10 @@ export const Input = forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTML
 export const Textarea = forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(({ className, ...p }, ref) => <textarea ref={ref} className={cx(inputCls, 'min-h-24', className)} {...p} />)
 export const Select = forwardRef<HTMLSelectElement, React.SelectHTMLAttributes<HTMLSelectElement>>(({ className, ...p }, ref) => <select ref={ref} className={cx(inputCls, 'pr-8', className)} {...p} />)
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-      className={cx('flex h-7 w-12 shrink-0 items-center rounded-full p-[3px] transition-colors', checked ? 'justify-end bg-ok' : 'justify-start bg-field')}>
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}
+      className={cx('flex h-7 w-12 shrink-0 items-center rounded-full p-[3px] transition-colors disabled:opacity-50', checked ? 'justify-end bg-ok' : 'justify-start bg-field')}>
       <span className="size-[22px] rounded-full bg-white shadow" />
     </button>
   )
@@ -200,8 +200,12 @@ export function SectionTitle({ eyebrow, title, sub, center }: { eyebrow?: string
 // ---------------- Toast ----------------
 type ToastT = { id: number; text: string; tone: 'ok' | 'err' }
 const ToastCtx = createContext<(text: string, tone?: 'ok' | 'err') => void>(() => {})
+const UploadStatusCtx = createContext<(change: 1 | -1) => void>(() => {})
+
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [list, setList] = useState<ToastT[]>([])
+  const [uploads, setUploads] = useState(0)
+  const changeUploads = useCallback((change: 1 | -1) => setUploads(count => count + change), [])
   const push = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
     const id = Date.now() + Math.random()
     setList(l => [...l, { id, text, tone }])
@@ -209,7 +213,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, [])
   return (
     <ToastCtx.Provider value={push}>
-      {children}
+      <UploadStatusCtx.Provider value={changeUploads}>{children}</UploadStatusCtx.Provider>
+      <div role="status" className="pointer-events-none fixed right-4 top-4 z-[65]">
+        {uploads > 0 && (
+          <div className="flex items-center gap-2 rounded-2xl bg-ink px-4 py-3 text-sm font-semibold text-white shadow-lg">
+            <span aria-hidden="true" className="size-4 rounded-full border-2 border-white/45 border-t-white motion-safe:animate-spin" />
+            Uploading…
+          </div>
+        )}
+      </div>
       <div className="pointer-events-none fixed inset-x-0 bottom-5 z-[60] flex flex-col items-center gap-2 px-4" aria-live="polite">
         {list.map(t => (
           <div key={t.id} className={cx('pointer-events-auto flex max-w-md items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold shadow-lg', t.tone === 'ok' ? 'bg-ink text-white' : 'bg-cta text-white')}>
@@ -221,6 +233,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   )
 }
 export const useToast = () => useContext(ToastCtx)
+
+export function useUploadStatus() {
+  const changeUploads = useContext(UploadStatusCtx)
+  return async <T,>(upload: () => Promise<T>): Promise<T> => {
+    changeUploads(1)
+    try { return await upload() } finally { changeUploads(-1) }
+  }
+}
 
 export function errMsg(e: unknown) {
   return e instanceof Error ? e.message : 'Đã có lỗi xảy ra.'

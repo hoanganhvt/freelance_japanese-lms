@@ -1,4 +1,4 @@
-import type { Enrollment, EnrollmentStatus } from '@/api/types'
+import type { Enrollment, EnrollmentStatus, Question } from '@/api/types'
 
 export const DAY = 86_400_000
 
@@ -110,6 +110,7 @@ export const JFT_SECTIONS = [
 ]
 
 export const TOPIC_META: Record<string, { label: string; jp: string; color: string }> = {
+  knowledge: { label: 'Kiến thức học', jp: '知識', color: '#2f6fde' },
   video: { label: 'Video bài giảng', jp: '動画', color: '#1d1d1f' },
   kanji: { label: 'Hán tự', jp: '漢字', color: '#f5b53f' },
   vocab: { label: 'Từ vựng', jp: '語彙', color: '#2f6fde' },
@@ -121,8 +122,12 @@ export const TOPIC_META: Record<string, { label: string; jp: string; color: stri
 }
 
 /** Câu trắc nghiệm có 2–4 lựa chọn; ô trống chỉ được nằm cuối và đáp án đúng phải là ô có nội dung. Trả về lỗi hoặc null. */
-export function optionProblem(options: readonly string[], answer?: number): string | null {
-  const filled = options.map(o => !!o.trim())
+export function optionFilled(q: Pick<Question, 'options' | 'optionImageUrls'>, index: number): boolean {
+  return !!(q.options[index]?.trim() || q.optionImageUrls?.[index])
+}
+
+export function optionProblem(q: Pick<Question, 'options' | 'optionImageUrls'>, answer?: number): string | null {
+  const filled = q.options.map((_, index) => optionFilled(q, index))
   const count = filled.filter(Boolean).length
   if (count < 2) return 'cần ít nhất 2 lựa chọn'
   if (filled.slice(0, count).some(f => !f)) return 'lựa chọn trống phải nằm cuối (điền A, B trước rồi mới tới C, D)'

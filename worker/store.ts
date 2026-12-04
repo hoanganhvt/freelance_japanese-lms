@@ -1,14 +1,14 @@
 import { ApiError } from '../src/api/contract'
 import type { DB } from '../src/api/state'
 
-const lists = ['users', 'courses', 'lessons', 'topics', 'items', 'quizzes', 'exams', 'enrollments', 'attempts', 'registrations', 'news', 'feedbacks', 'reviews'] as const
+const lists = ['users', 'courses', 'lessons', 'topics', 'items', 'resources', 'quizzes', 'exams', 'enrollments', 'attempts', 'registrations', 'news', 'feedbacks', 'reviews'] as const
 const maps = ['sessions', 'progress', 'watched', 'activity'] as const
 type Group = typeof lists[number] | typeof maps[number] | 'settings'
 type Rows = Record<Group, Map<string, string>>
 
 function empty(): DB {
   return {
-    version: 1, users: [], sessions: Object.create(null), courses: [], lessons: [], topics: [], items: [],
+    version: 1, users: [], sessions: Object.create(null), courses: [], lessons: [], topics: [], items: [], resources: [],
     quizzes: [], exams: [], enrollments: [], progress: Object.create(null), watched: Object.create(null),
     attempts: [], registrations: [], news: [], feedbacks: [], reviews: [], activity: Object.create(null),
     settings: { siteName: 'Nihongo LMS', tagline: '', bankName: '', accountNo: '', accountName: '', memoTemplate: 'NHL {CODE} {PHONE}', zalo: '', hotline: '', email: '', address: '' },
@@ -31,7 +31,7 @@ export async function readState(database: D1Database, publicOnly: boolean) {
     UNION ALL SELECT 'courses', id, data FROM courses
     ${publicOnly ? '' : "UNION ALL SELECT 'users', id, data FROM users"}
     UNION ALL SELECT kind, id, data FROM lms_records
-    ${publicOnly ? "WHERE kind IN ('lessons','topics','items','quizzes','exams','news','settings','reviews')" : ''}
+    ${publicOnly ? "WHERE kind IN ('lessons','topics','items','resources','quizzes','exams','news','settings','reviews')" : ''}
   `).all<{ kind: Group | 'revision'; id: string; data: string }>()
   const state = empty()
   let revision: number | undefined
