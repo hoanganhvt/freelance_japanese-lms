@@ -7,11 +7,14 @@ import { PageHead } from '@/layouts/DashLayout'
 import { Badge, Button, ErrorBox, Field, Input, Segmented, Select, Textarea, errMsg, useToast, useUploadStatus } from '@/components/ui'
 import { Icon } from '@/components/Icon'
 import { ExamCategoryField, ExamPlacementFields } from '@/components/ExamPlacementFields'
-import { COURSE_CATEGORIES, courseCategory } from '@/lib/courseCatalog'
+import { jftCategories, selectJftCategory } from '@/lib/courseExams'
+import { courseCategory, courseSeriesFor, courseSeries } from '@/lib/courseCatalog'
+import { useSettings } from '@/lib/auth'
 import { FormattedQuestionInput } from '@/components/FormattedQuestionInput'
 import { Furigana, furiganaExample, Lines } from '@/components/Furigana'
 import { pastedImage, QuestionAudioUpload, QuestionInstructionInput, QuestionOptionEditor, UploadButton } from '@/components/QuestionEditor'
 import { extractPdfText, parseQuestionsFromText } from '@/lib/parseExam'
+import { MAX_PDF_BYTES, missingPdfMedia } from '@/lib/pdfImport'
 import { JFT_SECTIONS, contentProblem, cx, optionFilled, optionProblem, uid } from '@/lib/utils'
 
 type Row = ParsedQuestion & { id: string }
@@ -28,6 +31,9 @@ A. パン B. みず C. ごはん D. にく
 export default function ImportPage() {
   useDocumentTitle('Import đề thi')
   const toast = useToast()
+  const settings = useSettings()
+  const groups = courseSeries(settings)
+  const categories = jftCategories(settings)
   const withUploadStatus = useUploadStatus()
   const nav = useNavigate()
   const [sp] = useSearchParams()
@@ -39,12 +45,13 @@ export default function ImportPage() {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
+  const [importSource, setImportSource] = useState<{ source: ExamSource; sourceRef?: string }>({ source: 'manual' })
   const [warnings, setWarnings] = useState<string[]>([])
   const [onlyCheck, setOnlyCheck] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [meta, setMeta] = useState({ title: 'Đề thi mới', durationMin: 30, scale: 250 as 250 | 100 | 0, passMark: 200, maxPlays: 2 })
   const [courseId, setCourseId] = useState(() => sp.get('khoa') ?? '')
-  const [placement, setPlacement] = useState<ExamPlacement>({})
+  const [placement, setPlacement] = useState<ExamPlacement>(() => ({ category: sp.get('chuyen-de') ?? undefined }))
   const keepLinkedPlacement = useRef(true)
   const importIds = useRef(new Map<string, string>())
   const fileRef = useRef<HTMLInputElement>(null)
@@ -84,9 +91,23 @@ export default function ImportPage() {
       let srcTitle = ''
       if (src === 'pdf') {
         if (!file) throw new Error('Chọn file PDF trước.')
-        const { text: t, pageOfLine } = await extractPdfText(file)
-        res = parseQuestionsFromText(t, pageOfLine)
-        srcTitle = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ')
+        // Đọc trực tiếp trước: giữ đúng chữ và gạch chân, không tốn Gemini.
+        // Chỉ nhờ Gemini khi đọc trực tiếp không ra đề hoàn chỉnh (PDF scan, furigana, hình…).
+        const local = await extractPdfText(file).then(r => parseQuestionsFromText(r.text, r.pageOfLine)).catch(() => null)
+        const clean = !!local?.questions.length && local.questions.every(q => q.confidence !== 'check')
+        res = clean ? local! : undefined
+        if (!res && await api.teacher.pdfImportEnabled()) {
+          try {
+            if (file.size > MAX_PDF_BYTES) throw new Error('File PDF dùng Gemini tối đa 10 MB.')
+            res = await api.teacher.importPdf(file)
+          } catch (e) {
+            if (!local?.questions.length) throw e
+            local.warnings.unshift(`Gemini không đọc được (${errMsg(e)}), đang dùng kết quả đọc trực tiếp.`)
+          }
+        }
+        res ??= local ?? parseQuestionsFromText('')
+        if (res === local) res.warnings.unshift('Đã đọc trực tiếp chữ, gạch chân và bảng đáp án trong PDF (không nhận furigana). Đối chiếu với PDF trước khi xuất bản.')
+        srcTitle = res.title || file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').slice(0, 1000)
       } else if (src === 'form') {
         res = await api.teacher.importGoogleForm(formUrl)
         srcTitle = res.title
@@ -97,6 +118,8 @@ export default function ImportPage() {
       }
       if (!res.questions.length) { setWarnings(res.warnings); toast('Không tách được câu hỏi nào.', 'err'); return }
       setRows(res.questions.map(q => ({ ...q, id: uid('q-') })))
+      setImportSource({ source: src === 'form' ? 'google_form' : src === 'pdf' ? 'pdf' : 'manual',
+        sourceRef: src === 'form' ? formUrl : src === 'pdf' ? file?.name : undefined })
       setWarnings(res.warnings)
       setMeta(m => ({ ...m, title: srcTitle || m.title, durationMin: Math.max(10, Math.round(res.questions.length * 1.2)) }))
       setStep(1)
@@ -118,20 +141,21 @@ export default function ImportPage() {
   const bySection = useMemo(() => JFT_SECTIONS.map((_, si) => rows.filter(r => (r.section ?? 0) === si).length), [rows])
 
   async function publish(preview: boolean) {
-    if (problems) { toast(`Còn ${problems} câu thiếu đáp án, lựa chọn hoặc hình — sửa ở bước 2 trước khi xuất bản.`, 'err'); setStep(1); setOnlyCheck(true); return }
+    if (problems) { toast(`Còn ${problems} câu cần sửa ở bước 2 trước khi xuất bản.`, 'err'); setStep(1); setOnlyCheck(true); return }
     if (!course) { toast('Chọn khóa học để gắn đề.', 'err'); return }
     setBusy(true)
     try {
       const id = importIds.current.get(courseId) ?? uid('ex-')
       importIds.current.set(courseId, id)
-      const source: ExamSource = src === 'form' ? 'google_form' : src === 'pdf' ? 'pdf' : 'manual'
-      const target = program === 'jft' ? { category: placement.category ?? null } : program === 'tokutei' ? {} : placement
+      const target = program === 'jft' ? { category: selectJftCategory(categories, placement.category).id } : program === 'tokutei' ? {} : placement
       const exam = await api.teacher.createExam(courseId, target, {
-        ...meta, id, sections: JFT_SECTIONS, source, sourceRef: src === 'form' ? formUrl : file?.name, published: true,
-        questions: rows.map(({ confidence: _c, page: _p, id, ...q }) => ({ ...q, id })),
+        ...meta, ...importSource, id, sections: JFT_SECTIONS, published: true,
+        questions: rows.map(({ confidence: _c, page: _p, requiredImage: _i, requiredAudio: _a, imageOptions: _o, ...q }) => q),
       })
       toast('Đã xuất bản đề thi')
-      nav(preview ? `/giao-vien/xem-truoc/${exam.id}` : `${base}/de-thi/${exam.id}?khoa=${encodeURIComponent(courseId)}`)
+      const params = new URLSearchParams({ khoa: courseId })
+      if (target.category) params.set('chuyen-de', target.category)
+      nav(preview ? `/giao-vien/xem-truoc/${exam.id}` : `${base}/de-thi/${exam.id}?${params}`)
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
 
@@ -148,33 +172,33 @@ export default function ImportPage() {
           setPlacement({})
         }}>
           <option value="">Chọn khóa học</option>
-          {Object.entries(COURSE_CATEGORIES).map(([key, label]) => {
-            const group = courses.data?.filter(c => courseCategory(c) === key)
-            return group?.length ? <optgroup key={key} label={label}>
-              {group.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+          {groups.map(group => {
+            const members = courses.data?.filter(c => courseSeriesFor(c, groups).id === group.id)
+            return members?.length ? <optgroup key={group.id} label={group.name}>
+              {members.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
             </optgroup> : null
           })}
         </Select>}</Field>
       </div>
       <ol className="my-5 flex flex-wrap gap-2.5">
         {steps.map((s, i) => (
-          <li key={s}><button disabled={i > 0 && !rows.length} onClick={() => setStep(i)} className={cx('flex items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-semibold disabled:opacity-50', i === step ? 'bg-ink text-white' : 'bg-white text-ink-2')}>
+          <li key={s}><button disabled={busy || (i > 0 && !rows.length)} onClick={() => setStep(i)} className={cx('flex items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-semibold disabled:opacity-50', i === step ? 'bg-ink text-white' : 'bg-white text-ink-2')}>
             <span className={cx('flex size-6 items-center justify-center rounded-full text-xs font-extrabold', i === step ? 'bg-coral text-white' : 'bg-chip')}>{i + 1}</span>{s}
           </button></li>
         ))}
       </ol>
 
       {step === 0 && (
-        <div className="rounded-[22px] bg-white p-6">
+        <fieldset disabled={busy} aria-label="Nguồn đề" className="min-w-0 rounded-[22px] bg-white p-6">
           <Segmented value={src} onChange={setSrc} options={[{ value: 'pdf', label: 'File PDF' }, { value: 'form', label: 'Google Form' }, { value: 'text', label: 'Dán nội dung' }]} />
           {src === 'pdf' && (
             <div className="mt-5">
               <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={e => setFile(e.target.files?.[0] || null)} />
-              <button onClick={() => fileRef.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f?.type === 'application/pdf') setFile(f) }}
+              <button onClick={() => fileRef.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!busy && f?.type === 'application/pdf') setFile(f) }}
                 className="flex w-full flex-col items-center gap-2 rounded-[20px] border-2 border-dashed border-coral bg-blush/40 px-6 py-10 text-center hover:bg-blush">
                 <span className="flex size-12 items-center justify-center rounded-xl bg-coral text-xs font-extrabold text-white">PDF</span>
                 <b className="text-cta-deep">{file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB` : 'Kéo thả file PDF vào đây hoặc bấm để chọn'}</b>
-                <span className="text-sm text-ink-2">PDF có chữ (soạn trên Word, Google Docs) tách được ngay. PDF scan cần OCR trước rồi dùng "Dán nội dung".</span>
+                <span className="text-sm text-ink-2">Gemini đọc PDF tối đa 10 MB, kể cả bản scan, và nhận diện gạch chân, in nghiêng, furigana. Khi chưa cài khóa Gemini, hệ thống chỉ đọc chữ có sẵn trong PDF.</span>
               </button>
             </div>
           )}
@@ -194,7 +218,7 @@ export default function ImportPage() {
           )}
           {warnings.length > 0 && <ul className="mt-4 flex flex-col gap-1.5 rounded-2xl bg-warn-bg px-4 py-3 text-sm text-warn-ink">{warnings.map(w => <li key={w}>• {w}</li>)}</ul>}
           <div className="mt-6 flex justify-end"><Button size="lg" loading={busy} onClick={analyse} icon="arrow-right">Phân tích đề</Button></div>
-        </div>
+        </fieldset>
       )}
 
       {step === 1 && (
@@ -219,6 +243,8 @@ export default function ImportPage() {
                         {editing === r.id ? (
                           <div className="flex flex-col gap-2">
                             <QuestionInstructionInput value={r.instruction} format={r.instructionFormat} onChange={patch => setRow(r.id, patch)} />
+                            {r.passage !== undefined && <FormattedQuestionInput multiline label="Đoạn văn đọc hiểu" value={r.passage} format={r.passageFormat}
+                              onChange={(passage, format) => setRow(r.id, { passage, passageFormat: format.length ? format : undefined })} />}
                             <FormattedQuestionInput multiline label="Nội dung câu hỏi" value={r.text} format={r.textFormat}
                               onChange={(text, format) => setRow(r.id, { text, textFormat: format.length ? format : undefined })}
                               onPaste={e => pasteImage(r.id, e)} />
@@ -232,6 +258,7 @@ export default function ImportPage() {
                         ) : (
                           <button className="text-left" onClick={() => setEditing(r.id)}>
                             {r.instruction?.trim() && <div className="mb-1 font-jp text-xs text-ink-2"><Lines text={r.instruction} format={r.instructionFormat} /></div>}
+                            {r.passage?.trim() && <div className="mb-2 rounded-lg bg-cream p-2 font-jp text-xs"><Lines text={r.passage} format={r.passageFormat} /></div>}
                             <div className="font-jp font-medium">{r.text ? <Lines text={r.text} format={r.textFormat} /> : <i className={r.imageUrl ? 'text-ink-3' : 'text-cta-deep'}>{r.imageUrl ? '(Không có nội dung — câu hỏi bằng hình)' : '(Không có nội dung — cần thêm hình)'}</i>}</div>
                             <div className="mt-0.5 flex flex-wrap gap-x-3 font-jp text-xs text-ink-2">
                               {r.options.map((option, oi) => (optionFilled(r, oi) || oi < 2) && (
@@ -259,7 +286,7 @@ export default function ImportPage() {
                       </td>
                       <td className="px-1.5 py-2.5"><div className="flex gap-1">{['A', 'B', 'C', 'D'].map((k, oi) => (oi >= 2 && !optionFilled(r, oi) ? null : <button key={k} onClick={() => setRow(r.id, { answer: oi })} aria-pressed={r.answer === oi} className={cx('size-7 rounded-lg text-xs font-bold', r.answer === oi ? 'bg-ok text-white' : 'border border-line bg-white text-ink-2')}>{k}</button>))}</div></td>
                       <td className="px-1.5 py-2.5"><Select aria-label="Phần thi" value={r.section ?? 0} onChange={e => setRow(r.id, { section: Number(e.target.value) })} className="w-auto py-1.5 font-jp text-xs">{JFT_SECTIONS.map((s, si) => <option key={si} value={si}>{s.jp}</option>)}</Select></td>
-                      <td className="px-1.5 py-2.5">{r.confidence === 'ok' ? <Badge tone="green">OK</Badge> : contentProblem(r) ? <Badge tone="red">Cần hình</Badge> : r.confidence === 'missing_answer' ? <Badge tone="amber">Thiếu đáp án</Badge> : <Badge tone="amber">Cần kiểm tra</Badge>}</td>
+                      <td className="px-1.5 py-2.5">{r.confidence === 'ok' ? <Badge tone="green">OK</Badge> : r.confidence === 'missing_answer' ? <Badge tone="amber">Thiếu đáp án</Badge> : <Badge tone="amber">{missingPdfMedia(r) || (contentProblem(r) ? 'Cần hình' : 'Cần kiểm tra')}</Badge>}</td>
                       <td className="px-1.5 py-2.5"><button aria-label={`Xoá câu ${n}`} onClick={() => setRows(rows.filter(x => x.id !== r.id))} className="rounded p-1 text-ink-3 hover:bg-blush hover:text-cta"><Icon name="trash" size={15} /></button></td>
                     </tr>
                   )
@@ -309,8 +336,7 @@ export default function ImportPage() {
 }
 
 function nextConfidence(r: Row): Row['confidence'] {
-  if (optionProblem(r) || contentProblem(r)) return 'check'
+  if (missingPdfMedia(r) || optionProblem(r, r.answer) || contentProblem(r)) return 'check'
   if (r.answer < 0) return 'missing_answer'
-  if (optionProblem(r, r.answer)) return 'check'
   return 'ok'
 }

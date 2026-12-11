@@ -53,6 +53,7 @@ export const httpApi: Api = {
     trialLesson: slug => get(`/public/courses/${e(slug)}/trial`),
     news: () => get('/public/news'),
     newsItem: slug => get(`/public/news/${e(slug)}`),
+    faqs: () => get('/public/faqs'),
     createRegistration: input => post('/public/registrations', input),
     createFeedback: input => post('/public/feedback', input),
     reviews: () => get('/public/reviews'),
@@ -96,16 +97,26 @@ export const httpApi: Api = {
     createExam: (courseId, placement, exam) => post(`/teacher/courses/${e(courseId)}/exams`, { placement, exam }),
     moveExam: (courseId, itemId, placement) => patch(`/teacher/courses/${e(courseId)}/exam-items/${e(itemId)}`, placement),
     importGoogleForm: url => post('/teacher/import/google-form', { url }),
+    pdfImportEnabled: () => get('/teacher/import/pdf'),
+    importPdf(file) {
+      const body = new FormData()
+      body.set('file', file)
+      return post('/teacher/import/pdf', body)
+    },
     progress: courseId => get(`/teacher/courses/${e(courseId)}/progress`),
     studentAttempts: (userId, courseId) => get(`/teacher/courses/${e(courseId)}/students/${e(userId)}/attempts`),
   },
   admin: {
+    faqs: () => get('/admin/faqs'),
+    saveFaq: ({ id, ...input }) => id ? patch(`/admin/faqs/${e(id)}`, input) : post('/admin/faqs', input),
+    deleteFaq: id => del(`/admin/faqs/${e(id)}`),
     stats: () => get('/admin/stats'),
     students: () => get('/admin/students'),
     createAccount: input => post('/admin/accounts', input),
     setEnrollmentStart: (id, startDate) => patch(`/admin/enrollments/${e(id)}`, { startDate }),
     removeEnrollment: id => del(`/admin/enrollments/${e(id)}`),
     resetPassword: userId => post(`/admin/users/${e(userId)}/reset-password`),
+    deleteUser: userId => del(`/admin/users/${e(userId)}`),
     staff: () => get('/admin/staff'),
     createStaff: input => post('/admin/staff', input),
     registrations: status => get(`/admin/registrations${status ? '?status=' + status : ''}`),
@@ -113,12 +124,22 @@ export const httpApi: Api = {
     rejectRegistration: id => post(`/admin/registrations/${e(id)}/reject`),
     courses: () => get('/admin/courses'),
     saveCourse: input => (input.id ? patch(`/admin/courses/${e(input.id)}`, input) : post('/admin/courses', input)),
+    saveCourseSeries: ({ id, name }) => id
+      ? patch(`/admin/course-series/${e(id)}`, { name })
+      : post('/admin/course-series', { name }),
+    deleteCourseSeries: (id, targetSeriesId) => req('DELETE', `/admin/course-series/${e(id)}`, { targetSeriesId }),
+    saveJftCategory: ({ id, name }) => id
+      ? req('PATCH', `/admin/jft-categories/${e(id)}`, { name })
+      : req('POST', '/admin/jft-categories', { name }),
+    deleteJftCategory: (id, targetCategoryId) => req('DELETE', `/admin/jft-categories/${e(id)}`, { targetCategoryId }),
     deleteCourse: id => del(`/admin/courses/${e(id)}`),
     news: () => get('/admin/news'),
     saveNews: input => (input.id ? patch(`/admin/news/${e(input.id)}`, input) : post('/admin/news', input)),
     deleteNews: id => del(`/admin/news/${e(id)}`),
     settings: () => get('/admin/settings'),
     saveSettings: s => put('/admin/settings', s),
+    pdfImportSettings: () => get('/admin/settings/pdf-import'),
+    savePdfImportKey: apiKey => put('/admin/settings/pdf-import', { apiKey }),
     feedbacks: status => get(`/admin/feedback${status ? '?status=' + status : ''}`),
     setFeedbackStatus: (id, status) => patch(`/admin/feedback/${e(id)}`, { status }),
     deleteFeedback: id => del(`/admin/feedback/${e(id)}`),

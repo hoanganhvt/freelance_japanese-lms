@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ApiError, type Api } from '../src/api/contract'
 import { PRACTICE_TOPIC_KINDS } from '../src/lib/courseExams'
 import { QUIZ_QUESTION_LIMIT } from '../src/lib/practiceQuiz'
+import { MAX_PDF_BYTES } from '../src/lib/pdfImport'
 
 const id = z.string().regex(/^[\w-]{1,120}$/).refine(value => !['__proto__', 'constructor', 'prototype'].includes(value))
 const str = z.string().max(1000)
@@ -53,16 +54,17 @@ const exam = z.object({
   sections: z.array(z.object({ name: str, jp: str, vi: str })).min(1).max(4), questions: z.array(question).max(200),
   published: z.boolean(), maxPlays: z.number().int().min(0).max(100),
 })
-const examPlacement = z.object({ lessonId: id.optional(), topicId: id.optional(), topicKind: z.enum(PRACTICE_TOPIC_KINDS).optional(), category: z.enum(PRACTICE_TOPIC_KINDS).nullable().optional() })
+const examPlacement = z.object({ lessonId: id.optional(), topicId: id.optional(), topicKind: z.enum(PRACTICE_TOPIC_KINDS).optional(), category: id.nullable().optional() })
 const course = z.object({
   slug: z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), code: str, title: name, short: str,
   description: long, price: z.number().int().min(0).max(1_000_000_000).nullable(), color: z.string().regex(/^#[a-f\d]{6}$/i),
   icon: str, teacherName: str, durationMonths: z.number().int().min(1).max(120), published: z.boolean(),
   highlights: z.array(str).max(40), introYoutubeUrl: url,
-  category: z.enum(['jft', 'tokutei', 'other']), japaneseTitle: z.string().trim().max(120),
+  category: z.enum(['jft', 'tokutei', 'other']), seriesId: z.union([id, z.literal('')]), japaneseTitle: z.string().trim().max(120),
   displayOrder: z.number().int().min(1).max(9999),
 }).partial()
 const news = z.object({ title: name, excerpt: str, body: long, tag: str, published: z.boolean(), publishedAt: siteDate }).partial()
+const faq = z.object({ question: z.string().trim().min(1).max(200), answer: z.string().trim().min(1).max(5000), published: z.boolean() })
 const socialLink = z.object({ url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]), count: z.string().max(30), detail: z.string().max(100) })
 const settings = z.object({
   siteName: name, tagline: str, bankName: str, accountNo: str, accountName: str, qrImageUrl: url.optional(),
@@ -154,6 +156,7 @@ get('/public/courses/:slug', (a, [slug]) => a.pub.course(slug))
 get('/public/courses/:slug/trial', (a, [slug]) => a.pub.trialLesson(slug))
 get('/public/news', a => a.pub.news())
 get('/public/news/:slug', (a, [slug]) => a.pub.newsItem(slug))
+get('/public/faqs', a => a.pub.faqs())
 json('POST', '/public/registrations', registration, (a, _, b) => a.pub.createRegistration(b))
 json('POST', '/public/feedback', feedback, (a, _, b) => a.pub.createFeedback(b))
 get('/public/reviews', a => a.pub.reviews())
@@ -201,17 +204,28 @@ json('PUT', '/teacher/exams/:exam', exam, (a, [i], b) => a.teacher.saveExam({ ..
 json('POST', '/teacher/courses/:course/exams', z.object({ placement: examPlacement, exam: exam.omit({ courseId: true }).extend({ id }) }), (a, [c], b) => a.teacher.createExam(c, b.placement, b.exam))
 json('PATCH', '/teacher/courses/:course/exam-items/:item', examPlacement, (a, [c, i], b) => a.teacher.moveExam(c, i, b))
 json('POST', '/teacher/import/google-form', z.object({ url: str }), (a, _, b) => a.teacher.importGoogleForm(b.url))
+get('/teacher/import/pdf', a => a.teacher.pdfImportEnabled())
+add('POST', '/teacher/import/pdf', async (a, _params, _url, request) => {
+  if (!(await a.teacher.pdfImportEnabled())) throw new ApiError('Admin chưa cài đặt khóa API Gemini.', 409)
+  if (!/^multipart\/form-data;/i.test(request.headers.get('Content-Type') ?? '')) throw new ApiError('Yêu cầu file PDF tải lên.', 415)
+  const form = await (await boundedBody(request, MAX_PDF_BYTES + 16_384)).formData()
+    .catch(() => { throw new ApiError('Dữ liệu file không hợp lệ.') })
+  const file = form.get('file')
+  if (!(file instanceof File)) throw new ApiError('Chưa chọn file PDF.')
+  return a.teacher.importPdf(file)
+})
 get('/teacher/courses/:course/progress', (a, [i]) => a.teacher.progress(i))
 get('/teacher/courses/:course/students/:student/attempts', (a, [c, u]) => a.teacher.studentAttempts(u, c))
 
 get('/admin/stats', a => a.admin.stats())
 get('/admin/students', a => a.admin.students())
-json('POST', '/admin/accounts', registration.extend({ phone: registration.shape.phone.optional(), startDate: siteDate }), (a, _, b) => a.admin.createAccount(b))
+json('POST', '/admin/accounts', registration.omit({ courseId: true }).extend({ courseIds: z.array(id).min(1).max(50), phone: registration.shape.phone.optional(), startDate: siteDate, password: password.optional() }), (a, _, b) => a.admin.createAccount(b))
 json('PATCH', '/admin/enrollments/:enrollment', start, (a, [i], b) => a.admin.setEnrollmentStart(i, b.startDate))
 del('/admin/enrollments/:enrollment', (a, [i]) => a.admin.removeEnrollment(i))
 add('POST', '/admin/users/:user/reset-password', (a, [i]) => a.admin.resetPassword(i))
+del('/admin/users/:user', (a, [i]) => a.admin.deleteUser(i))
 get('/admin/staff', a => a.admin.staff())
-json('POST', '/admin/staff', z.object({ email, name, role: z.enum(['teacher', 'admin']) }), (a, _, b) => a.admin.createStaff(b))
+json('POST', '/admin/staff', z.object({ email, name, role: z.enum(['teacher', 'admin']), password: password.optional() }), (a, _, b) => a.admin.createStaff(b))
 get('/admin/registrations', (a, _, u) => {
   const parsed = status.safeParse(u.searchParams.get('status') ?? undefined)
   if (!parsed.success) throw new ApiError('Trạng thái không hợp lệ.')
@@ -223,12 +237,25 @@ get('/admin/courses', a => a.admin.courses())
 json('POST', '/admin/courses', course, (a, _, b) => a.admin.saveCourse(b))
 json('PATCH', '/admin/courses/:course', course, (a, [i], b) => a.admin.saveCourse({ ...b, id: i }))
 del('/admin/courses/:course', (a, [i]) => a.admin.deleteCourse(i))
+const seriesInput = z.object({ name })
+json('POST', '/admin/course-series', seriesInput, (a, _, b) => a.admin.saveCourseSeries(b))
+json('PATCH', '/admin/course-series/:series', seriesInput, (a, [id], b) => a.admin.saveCourseSeries({ ...b, id }))
+json('DELETE', '/admin/course-series/:series', z.object({ targetSeriesId: id.optional() }), (a, [id], b) => a.admin.deleteCourseSeries(id, b.targetSeriesId))
+json('POST', '/admin/jft-categories', seriesInput, (a, _, b) => a.admin.saveJftCategory(b))
+json('PATCH', '/admin/jft-categories/:category', seriesInput, (a, [id], b) => a.admin.saveJftCategory({ ...b, id }))
+json('DELETE', '/admin/jft-categories/:category', z.object({ targetCategoryId: id.optional() }), (a, [id], b) => a.admin.deleteJftCategory(id, b.targetCategoryId))
 get('/admin/news', a => a.admin.news())
+get('/admin/faqs', a => a.admin.faqs())
+json('POST', '/admin/faqs', faq, (a, _, b) => a.admin.saveFaq(b))
+json('PATCH', '/admin/faqs/:faq', faq, (a, [id], b) => a.admin.saveFaq({ ...b, id }))
+del('/admin/faqs/:faq', (a, [id]) => a.admin.deleteFaq(id))
 json('POST', '/admin/news', news, (a, _, b) => a.admin.saveNews(b))
 json('PATCH', '/admin/news/:news', news, (a, [i], b) => a.admin.saveNews({ ...b, id: i }))
 del('/admin/news/:news', (a, [i]) => a.admin.deleteNews(i))
 get('/admin/settings', a => a.admin.settings())
 json('PUT', '/admin/settings', settings, (a, _, b) => a.admin.saveSettings(b))
+get('/admin/settings/pdf-import', a => a.admin.pdfImportSettings())
+json('PUT', '/admin/settings/pdf-import', z.object({ apiKey: z.string().trim().max(256).regex(/^[\w.-]*$/) }), (a, _, b) => a.admin.savePdfImportKey(b.apiKey))
 get('/admin/feedback', (a, _, u) => {
   const parsed = feedbackStatus.optional().safeParse(u.searchParams.get('status') ?? undefined)
   if (!parsed.success) throw new ApiError('Trạng thái không hợp lệ.')

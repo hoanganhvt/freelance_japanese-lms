@@ -1,4 +1,4 @@
--- Lược đồ quan hệ tham khảo. Worker triển khai dùng migrations/0001_lms.sql.
+-- Lược đồ quan hệ tham khảo. Lược đồ triển khai của Worker nằm trong migrations/.
 -- Khớp với kiểu dữ liệu trong src/api/types.ts. Thời gian lưu ISO-8601 (TEXT, UTC).
 
 CREATE TABLE users (
@@ -19,8 +19,15 @@ CREATE TABLE sessions (
   expires_at TEXT NOT NULL
 );
 
+CREATE TABLE course_series (
+  id       TEXT PRIMARY KEY,
+  name     TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK (position >= 1)
+);
+
 CREATE TABLE courses (
   id               TEXT PRIMARY KEY,
+  series_id        TEXT REFERENCES course_series(id),
   slug             TEXT NOT NULL UNIQUE,
   code             TEXT NOT NULL,              -- dùng trong nội dung chuyển khoản
   title            TEXT NOT NULL,
@@ -54,6 +61,12 @@ CREATE TABLE topics (
 );
 CREATE INDEX idx_topics_lesson ON topics(lesson_id, ord);
 
+CREATE TABLE jft_categories (
+  id       TEXT PRIMARY KEY NOT NULL,
+  name     TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
+  position INTEGER NOT NULL CHECK (position >= 1)
+);
+
 CREATE TABLE items (
   id          TEXT PRIMARY KEY,
   topic_id    TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
@@ -63,7 +76,8 @@ CREATE TABLE items (
   youtube_url TEXT,
   body        TEXT,
   quiz_id     TEXT REFERENCES quizzes(id),
-  exam_id     TEXT REFERENCES exams(id)
+  exam_id     TEXT REFERENCES exams(id),
+  exam_category TEXT                          -- JFT: jft_categories.id, legacy: topic kind
 );
 CREATE INDEX idx_items_topic ON items(topic_id, ord);
 

@@ -2,6 +2,7 @@ import { ApiError } from '../src/api/contract'
 import { createApi } from '../src/api/service'
 import { maxUploadBody, upload } from './cloudinary'
 import { importForm } from './google-form'
+import { analysePdf } from './gemini-pdf'
 import { boundedBody, resolveRoute } from './routes'
 import { createToken, hashPassword, tokenKey, verifyPassword } from './security'
 import { commitState, readState, snapshot } from './store'
@@ -35,6 +36,21 @@ export default {
         getToken: () => key || null,
         setToken: () => {},
         createToken, tokenKey, hashPassword, verifyPassword, importForm,
+        pdfImport: {
+          fallbackKey: env.GEMINI_API_KEY?.trim(),
+          async getKey() {
+            const row = await env.DB.prepare("SELECT data FROM lms_records WHERE kind = 'private' AND id = 'gemini-api-key'").first<string>('data')
+            return row ? JSON.parse(row) as string : null
+          },
+          async setKey(apiKey) {
+            if (apiKey) {
+              await env.DB.prepare("INSERT INTO lms_records (kind, id, data) VALUES ('private', 'gemini-api-key', ?) ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data").bind(JSON.stringify(apiKey)).run()
+            } else {
+              await env.DB.prepare("DELETE FROM lms_records WHERE kind = 'private' AND id = 'gemini-api-key'").run()
+            }
+          },
+          analyse: analysePdf,
+        },
         wait: async value => value,
         upload: file => upload(env, file),
       })

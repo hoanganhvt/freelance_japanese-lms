@@ -80,10 +80,12 @@ Worker và bản demo dùng chung nghiệp vụ từ `src/api/service.ts`. D1 d�
 | POST | `/teacher/courses/:courseId/exams` | `{exam, placement: {category?, lessonId?, topicId?, topicKind?}}` với `exam` không có `courseId` | `Exam` |
 | PATCH | `/teacher/courses/:courseId/exam-items/:itemId` | `{category?, lessonId?, topicId?, topicKind?}` | `Item` sau khi cập nhật vị trí hoặc chuyên đề. |
 | POST | `/teacher/import/google-form` | `{url}` | `ImportResult` |
+| GET | `/teacher/import/pdf` | — | Boolean, cho biết Gemini đã được cấu hình |
+| POST | `/teacher/import/pdf` | `multipart/form-data`, trường `file` (PDF ≤ 10 MB) | `ImportResult` để kiểm tra trước khi lưu đề |
 | GET | `/teacher/courses/:id/progress` | | `ProgressRow[]` |
 | GET | `/teacher/courses/:courseId/students/:userId/attempts` | | `AttemptWithExam[]` |
 
-Ôn JFT lưu chuyên đề theo đề trong khóa. `category` nhận `vocab`, `kanji`, `grammar`, `listening`, `reading` hoặc `null`. Đề mới mặc định chỉ xuất hiện trong Luyện full đề (Tất cả). Đổi `category` giữ nguyên bài học gốc và quyền truy cập. Tokutei gom mọi đề trong mục Đề mô phỏng của khóa. Tham số vị trí cũ `lessonId`, `topicId` và `topicKind` vẫn hỗ trợ các khóa dùng cây bài học.
+Ôn JFT lưu danh mục theo đề trong khóa. `category` nhận `exam` (Đề thi), `vocab`, `kanji`, `grammar`, `listening` hoặc `reading`. Đề JFT mới mặc định thuộc `exam`, và Luyện full đề chỉ hiển thị danh mục này. API lưu `null` từ client cũ thành `exam`. Đổi `category` giữ nguyên bài học gốc và quyền truy cập. Tokutei gom mọi đề trong mục Đề mô phỏng của khóa. Tham số vị trí cũ `lessonId`, `topicId` và `topicKind` vẫn hỗ trợ các khóa dùng cây bài học.
 
 Tokutei trả về `resources` trong thông tin khóa. Tài liệu của khóa đã xuất bản có thể xem trên trang giới thiệu. `videoCount` đếm video YouTube có liên kết hợp lệ. `vocabularyCount` đếm bộ bài tập được đánh dấu từ vựng.
 
@@ -95,7 +97,8 @@ Tokutei trả về `resources` trong thông tin khóa. Tài liệu của khóa �
 |---|---|---|---|
 | GET | `/admin/stats` | | `{active, expiring, expired, pending, students}` |
 | GET | `/admin/students` | | `StudentRow[]` |
-| POST | `/admin/accounts` | `{email, name, phone?, courseId, startDate}` | `{user, password \| null, enrollment}` — `password` null nếu Gmail đã có tài khoản |
+| POST | `/admin/accounts` | `{email, name, phone?, courseIds[], startDate, password?}` | `{user, password \| null, enrollments[]}` — `password` null nếu Gmail đã có tài khoản; `password` trống thì tạo ngẫu nhiên |
+| DELETE | `/admin/users/:id` | — | Xoá tài khoản cùng quyền học, bài làm, tiến độ, phiên đăng nhập (không xoá được chính mình) |
 | PATCH · DELETE | `/admin/enrollments/:id` | `{startDate}` | `Enrollment` (tính lại `end_date`) |
 | POST | `/admin/users/:id/reset-password` | | `{password}` |
 | GET · POST | `/admin/staff` | `{email, name, role}` | `User[]` · `{user, password}` |
@@ -104,12 +107,20 @@ Tokutei trả về `resources` trong thông tin khóa. Tài liệu của khóa �
 | POST | `/admin/registrations/:id/reject` | | 204 |
 | GET · POST · PATCH | `/admin/courses[/:id]` | `Partial<Course>` | `CourseSummary[]` · `Course` |
 | DELETE | `/admin/courses/:id` | | 204. Gỡ khóa khỏi danh mục và dừng quyền học. D1 giữ nội dung và lịch sử. |
+| POST · PATCH | `/admin/course-series[/:id]` | `{name}` | `Settings` chứa `courseSeries`. Series giữ ID khi đổi tên. |
+| DELETE | `/admin/course-series/:id` | `{targetSeriesId?}` | `Settings`. Chọn series nhận khi series đang chứa khóa học. Cần giữ lại ít nhất một series. |
+| POST · PATCH | `/admin/jft-categories[/:id]` | `{name}` | `Settings` chứa `jftCategories`. Danh mục dùng chung cho các khóa JFT và giữ ID khi đổi tên. |
+| DELETE | `/admin/jft-categories/:id` | `{targetCategoryId?}` | `Settings`. Chọn danh mục nhận nếu mục đang có đề. Cần giữ lại ít nhất một danh mục. |
 | GET · POST · PATCH · DELETE | `/admin/news[/:id]` | `Partial<News>` | `News[]` · `News` |
 | GET · PUT | `/admin/settings` | `Settings` | `Settings` — gồm cả liên hệ (`facebook`, `workingHours`, `mapUrl`) và nền trang chủ (`heroBgColor`, `heroBgImage`, `heroBgOverlay` 0–90) |
+| GET · PUT | `/admin/settings/pdf-import` | PUT `{apiKey}`, chuỗi rỗng để gỡ khóa lưu trong Admin | `{configured: boolean, fromWorker?: boolean}` |
 | GET | `/admin/feedback?status=new\|done` | | `Feedback[]` (mới nhất trước) |
 | PATCH · DELETE | `/admin/feedback/:id` | `{status}` | `Feedback` · 204 |
 | GET | `/admin/reviews?status=pending\|approved\|hidden` | | `Review[]` |
 | POST · PATCH · DELETE | `/admin/reviews[/:id]` | `Partial<Review>` | `Review` · 204 — admin nhập tay, sửa, duyệt/ẩn |
+
+Trường `seriesId` của khóa học chọn series trên trang chủ và trang khóa học. Gửi chuỗi rỗng để dùng series theo `category` nếu còn, sau đó dùng series `other` hoặc series đầu tiên. Đề thi vẫn gắn với khóa học qua API đề thi hiện có.
+Series nằm trong bảng D1 `course_series`. Khóa học liên kết qua khóa ngoại `courses.series_id`. Migration `0006_course_series.sql` chuyển tên và liên kết từ dữ liệu JSON cũ.
 
 ### File
 | Method | Path | Body | Trả về |

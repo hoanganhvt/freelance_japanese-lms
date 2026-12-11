@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '@/api'
+import { API_MODE, api } from '@/api'
 import type { Settings, SocialLink, SocialPlatform } from '@/api/types'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
 import { PageHead } from '@/layouts/DashLayout'
@@ -33,6 +33,7 @@ export default function SettingsPage() {
     <div className="px-5 pb-12 pt-6 sm:px-7">
       <PageHead title="Cài đặt" sub="Thông tin trung tâm, mã QR thanh toán và cú pháp nội dung chuyển khoản." actions={<Button loading={busy} onClick={save}>Lưu cài đặt</Button>} />
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
+        {API_MODE === 'http' && <PdfImportSettings />}
         <section className="rounded-[22px] bg-white p-6">
           <h2 className="text-lg font-bold">Mã QR thanh toán</h2>
           <div className="mt-4 flex flex-wrap items-start gap-6">
@@ -123,5 +124,38 @@ export default function SettingsPage() {
         </section>
       </div>
     </div>
+  )
+}
+
+function PdfImportSettings() {
+  const toast = useToast()
+  const { data, loading, error, reload, setData } = useAsync(() => api.admin.pdfImportSettings())
+  const [apiKey, setApiKey] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function save(key: string) {
+    setBusy(true)
+    try {
+      setData(await api.admin.savePdfImportKey(key))
+      setApiKey('')
+      toast(key ? 'Đã lưu khóa API Gemini' : 'Đã gỡ khóa API Gemini lưu trong Admin')
+    } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+
+  return (
+    <section className="rounded-[22px] bg-white p-6 lg:col-span-2">
+      <h2 className="text-lg font-bold">Nhập đề PDF bằng Google Gemini</h2>
+      <p className="mt-1 text-sm text-ink-2">Sau khi lưu khóa API, hệ thống sẽ gửi PDF tối đa 10 MB cho Gemini, kể cả bản scan.</p>
+      {error ? <ErrorBox error={error} onRetry={reload} /> : <>
+        <p role="status" className="mt-3 text-sm font-semibold">{loading ? 'Đang tải cấu hình…' : data?.fromWorker ? 'Đang dùng khóa từ cấu hình Worker' : data?.configured ? 'Đang dùng khóa lưu trong Admin' : 'Chưa cài đặt khóa API'}</p>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <Field label="Khóa API từ Google AI Studio" className="min-w-[220px] flex-1">
+            {id => <Input id={id} type="password" autoComplete="off" maxLength={256} value={apiKey} disabled={busy || loading} onChange={e => setApiKey(e.target.value)} />}
+          </Field>
+          <Button loading={busy} disabled={loading || !apiKey.trim()} onClick={() => save(apiKey.trim())}>Lưu khóa API</Button>
+          {data?.configured && !data.fromWorker && <Button variant="outline" disabled={busy || loading} onClick={() => save('')}>Gỡ khóa</Button>}
+        </div>
+      </>}
+    </section>
   )
 }

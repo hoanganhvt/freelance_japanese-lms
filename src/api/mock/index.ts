@@ -1,9 +1,12 @@
-import type { ImportResult } from '../types'
+import type { CourseSeries, ImportResult } from '../types'
 import { ApiError } from '../contract'
 import { IMG } from '../catalog'
 import { createApi } from '../service'
 import type { DB } from '../state'
 import { createSeed } from './seed'
+import { seedFaqs } from './faqs'
+import { courseSeries } from '../../lib/courseCatalog'
+import { jftCategories } from '../../lib/courseExams'
 
 const KEY = 'jlms-db-v1'
 const TOKEN = 'jlms-token'
@@ -15,7 +18,21 @@ function load(): DB {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as DB
-      if (parsed.version === 1) { parsed.feedbacks ??= []; parsed.reviews ??= []; parsed.resources ??= []; return parsed }
+      if (parsed.version === 1) {
+        parsed.feedbacks ??= []
+        parsed.reviews ??= []
+        parsed.faqs ??= seedFaqs()
+        parsed.resources ??= []
+        const legacySettings = parsed.settings as DB['settings'] & { courseGroups?: Omit<CourseSeries, 'position'>[] }
+        parsed.courseSeries ??= legacySettings.courseGroups?.map((series, index) => ({ ...series, position: index + 1 })) ?? courseSeries()
+        parsed.jftCategories ??= jftCategories()
+        delete legacySettings.courseGroups
+        for (const course of parsed.courses as (DB['courses'][number] & { groupId?: string })[]) {
+          course.seriesId ??= course.groupId
+          delete course.groupId
+        }
+        return parsed
+      }
     }
   } catch { /* bỏ qua, tạo lại dữ liệu mẫu */ }
   const fresh = createSeed()

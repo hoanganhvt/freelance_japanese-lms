@@ -154,8 +154,8 @@ export function QuestionListEditor({ questions, onChange, sections }: { question
                 {q.answer >= 0 && <span className="ml-auto shrink-0 rounded-md bg-ok-bg px-1.5 text-xs font-bold text-ok-ink">{'ABCD'[q.answer]}</span>}
                 {incomplete && <span className="ml-auto shrink-0 text-xs font-semibold text-cta-deep">Thiếu thông tin</span>}
               </button>
-              <button type="button" aria-label="Lên" onClick={() => move(i, -1)} className="rounded p-1 text-ink-3 hover:bg-cream"><Icon name="arrow-up" size={15} /></button>
-              <button type="button" aria-label="Xuống" onClick={() => move(i, 1)} className="rounded p-1 text-ink-3 hover:bg-cream"><Icon name="arrow-down" size={15} /></button>
+              <button type="button" aria-label="Lên" disabled={i === 0} onClick={() => move(i, -1)} className="rounded p-1 text-ink-3 hover:bg-cream disabled:opacity-30 disabled:hover:bg-transparent"><Icon name="arrow-up" size={15} /></button>
+              <button type="button" aria-label="Xuống" disabled={i === questions.length - 1} onClick={() => move(i, 1)} className="rounded p-1 text-ink-3 hover:bg-cream disabled:opacity-30 disabled:hover:bg-transparent"><Icon name="arrow-down" size={15} /></button>
               <button type="button" aria-label="Xoá câu" onClick={() => { if (window.confirm(`Xoá câu ${i + 1}?`)) onChange(current => current.filter(question => question.id !== q.id)) }} className="rounded p-1 text-ink-3 hover:bg-blush hover:text-cta"><Icon name="trash" size={15} /></button>
             </div>
             {isOpen && (

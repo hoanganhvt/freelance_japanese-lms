@@ -1,41 +1,43 @@
 import { useState, type ReactNode } from 'react'
-import type { PracticeTopicKind, Topic } from '@/api/types'
-import { PRACTICE_TOPIC_KINDS, PRACTICE_TOPIC_TITLES, courseExamEntries, examCategory, topicDisplayTitle, type ExamListItem, type ExamListLesson } from '@/lib/courseExams'
+import type { ExamCategory, JftCategory, PracticeTopicKind, Topic } from '@/api/types'
+import { PRACTICE_TOPIC_KINDS, PRACTICE_TOPIC_TITLES, courseExamEntries, examCategory, jftCategories, selectJftCategory, topicDisplayTitle, type ExamListItem, type ExamListLesson } from '@/lib/courseExams'
 import { cx } from '@/lib/utils'
 import { PRACTICE_SECTIONS } from './CourseTopics'
 import { Icon } from './Icon'
 import { Button, Empty, Field, Select } from './ui'
 
-export function CourseExamList<T extends ExamListItem>({ lessons, actionFor, detailsFor, program, jftCategory = '', onJftCategoryChange }: {
+export function CourseExamList<T extends ExamListItem>({ lessons, actionFor, detailsFor, program, categories = jftCategories(), jftCategory = 'exam', onJftCategoryChange }: {
   lessons: ExamListLesson<T>[]
   actionFor: (lesson: ExamListLesson<T>, item: T, topic: Pick<Topic, 'id' | 'kind' | 'title'>) => ReactNode
   detailsFor?: (item: T) => ReactNode
   program?: 'jft' | 'tokutei'
-  jftCategory?: PracticeTopicKind | ''
-  onJftCategoryChange?: (kind: PracticeTopicKind | '') => void
+  categories?: JftCategory[]
+  jftCategory?: ExamCategory
+  onJftCategoryChange?: (kind: ExamCategory) => void
 }) {
   const [lessonId, setLessonId] = useState('')
   const [legacyTopic, setLegacyTopic] = useState<PracticeTopicKind | ''>('')
-  const topicFilter = program === 'jft' ? jftCategory : legacyTopic
-  const matches = courseExamEntries(lessons, { lessonId, topicKind: topicFilter })
+  const selected = selectJftCategory(categories, jftCategory)
+  const topicFilter = program === 'jft' ? selected.id : legacyTopic
+  const matches = courseExamEntries(lessons, { lessonId, topicKind: topicFilter, jftCategories: program === 'jft' ? categories : undefined })
   const all = program === 'jft' ? courseExamEntries(lessons) : []
 
   return (
     <div>
       {program === 'jft' && (
         <fieldset className="mb-5 min-w-0">
-          <legend className="mb-3 text-lg font-bold">Chuyên đề JFT</legend>
+          <legend className="mb-3 text-lg font-bold">Danh mục JFT</legend>
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {PRACTICE_SECTIONS.map(({ kind, title, icon }) => {
-              const value = kind === 'exam' ? '' : kind
-              const active = value === topicFilter
-              const count = value ? all.filter(({ item, topic }) => examCategory(item, topic) === value).length : all.length
+            {categories.map(({ id: kind, name }) => {
+              const icon = PRACTICE_SECTIONS.find(section => section.kind === kind)?.icon ?? 'file'
+              const active = kind === topicFilter
+              const count = all.filter(({ item, topic }) => selectJftCategory(categories, examCategory(item, topic)).id === kind).length
               return (
-                <button key={kind} type="button" aria-pressed={active} onClick={() => onJftCategoryChange?.(value)}
+                <button key={kind} type="button" aria-pressed={active} onClick={() => onJftCategoryChange?.(kind)}
                   className={cx('flex min-h-16 items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700',
                     active ? 'border-blue-600 bg-blue-50 text-blue-900' : 'border-line bg-white hover:border-blue-400')}>
                   <span className={cx('grid size-9 shrink-0 place-items-center rounded-lg', active ? 'bg-blue-700 text-white' : 'bg-cream text-ink-2')}><Icon name={icon} size={18} /></span>
-                  <span className="min-w-0 flex-1 text-sm font-bold">{value ? title : 'Tất cả đề'}</span>
+                  <span className="min-w-0 flex-1 break-words text-sm font-bold">{name}</span>
                   <span className="shrink-0 whitespace-nowrap text-sm text-ink-2">{count} đề</span>
                 </button>
               )
@@ -59,17 +61,16 @@ export function CourseExamList<T extends ExamListItem>({ lessons, actionFor, det
           </div>
         </fieldset>
       </div>}
-      <p role="status" className="mb-2 text-sm text-ink-2">{program === 'jft' && topicFilter ? `${PRACTICE_TOPIC_TITLES[topicFilter]} · ` : ''}{matches.length} đề thi</p>
+      <p role="status" className="mb-2 break-words text-sm text-ink-2">{program === 'jft' ? `${selected.name} · ` : ''}{matches.length} đề thi</p>
       {matches.length ? <ul className="grid gap-2">
         {matches.map(({ item, lesson, topic }) => {
-          const category = examCategory(item, topic)
           return (
             <li key={item.id} className="rounded-xl border border-line bg-white px-4 py-3">
               <div className="flex flex-wrap items-center gap-3">
                 <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-blush text-cta-deep"><Icon name="file" size={18} /></span>
                 <div className="min-w-0 flex-1 basis-40">
                   <p className="break-words text-sm font-bold">{item.title}</p>
-                  {program === 'jft' ? <p className="mt-1 text-xs text-ink-2">{category ? PRACTICE_TOPIC_TITLES[category] : 'Chưa gán chuyên đề'}</p>
+                  {program === 'jft' ? <p className="mt-1 break-words text-xs text-ink-2">{selected.name}</p>
                     : !program && <p className="mt-1 break-words text-xs text-ink-2">Bài {lesson.order} · {lesson.title} · {topicDisplayTitle(topic)}</p>}
                 </div>
                 {actionFor(lesson, item, topic)}

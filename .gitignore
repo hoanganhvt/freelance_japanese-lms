@@ -5,3 +5,4 @@ cloudinary_secret.json
 .dev.vars*
 .cloudflare/
 .lms-*
+.env

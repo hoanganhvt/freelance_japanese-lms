@@ -184,8 +184,8 @@ export function createCatalog(now = Date.now()) {
     ['video', 'Video bài giảng', [vid('Cấu trúc đề JFT-Basic', 'Bốn phần thi, thời gian, cách tính điểm và mẹo làm bài trên máy tính.')]],
     ['vocab', 'Từ vựng', [['quiz', 'Từ vựng JFT – Bài 1', { quizId: 'qz-jft-l1-vocab' }]]],
   ])
-  addLesson('c-jft', 'Đề thi thử 1', false, [['exam', 'Đề thi', [['exam', 'Đề thi thử 1', { examId: 'ex-jft-1' }]]]])
-  addLesson('c-jft', 'Đề thi thử 2', false, [['exam', 'Đề thi', [['exam', 'Đề thi thử 2', { examId: 'ex-jft-2' }]]]])
+  addLesson('c-jft', 'Đề thi thử 1', false, [['exam', 'Đề thi', [['exam', 'Đề thi thử 1', { examId: 'ex-jft-1', examCategory: 'exam' }]]]])
+  addLesson('c-jft', 'Đề thi thử 2', false, [['exam', 'Đề thi', [['exam', 'Đề thi thử 2', { examId: 'ex-jft-2', examCategory: 'exam' }]]]])
   addLesson('c-n4', 'Thể て và cách nhờ vả', true, [
     ['video', 'Video bài giảng', [vid('Thể て', 'Cách chia thể て và mẫu 〜てください.')]],
     ['kanji', 'Hán tự', [['quiz', 'Hán tự đi lại', { quizId: 'qz-l6-kanji' }]]],

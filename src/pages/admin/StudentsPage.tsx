@@ -21,7 +21,7 @@ export default function StudentsPage() {
   const courses = useAsync(() => api.admin.courses())
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('')
-  const [create, setCreate] = useState<{ email: string; name: string; phone: string; courseId: string; start: string; locked?: boolean } | null>(null)
+  const [create, setCreate] = useState<{ email: string; name: string; phone: string; courseIds: string[]; start: string; password?: string; locked?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [cred, setCred] = useState<Credentials | null>(null)
   const [credTitle, setCredTitle] = useState('')
@@ -37,10 +37,10 @@ export default function StudentsPage() {
     if (!create) return
     setBusy(true)
     try {
-      const r = await api.admin.createAccount({ email: create.email, name: create.name, phone: create.phone, courseId: create.courseId, startDate: inputToIso(create.start) })
+      const r = await api.admin.createAccount({ email: create.email, name: create.name, phone: create.phone, courseIds: create.courseIds, startDate: inputToIso(create.start), password: create.password || undefined })
       setCreate(null)
       setCredTitle(r.password ? 'Đã tạo tài khoản' : 'Đã cấp thêm khoá học')
-      setCred({ ...r, course: courses.data?.find(c => c.id === create.courseId) })
+      setCred({ ...r, grants: r.enrollments.flatMap(enrollment => courses.data?.filter(c => c.id === enrollment.courseId).map(course => ({ course, enrollment })) ?? []) })
       reload()
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
@@ -48,11 +48,15 @@ export default function StudentsPage() {
     if (!window.confirm(`Cấp lại mật khẩu mới cho ${r.user.email}? Mật khẩu cũ sẽ hết hiệu lực ngay.`)) return
     try { const { password } = await api.admin.resetPassword(r.user.id); setCredTitle('Đã cấp lại mật khẩu'); setCred({ user: r.user, password }) } catch (e) { toast(errMsg(e), 'err') }
   }
+  async function remove(r: StudentRow) {
+    if (!window.confirm(`Xoá hẳn tài khoản ${r.user.email}?\nToàn bộ quyền học, bài làm và tiến độ của học viên này sẽ bị xoá và không khôi phục được.`)) return
+    try { await api.admin.deleteUser(r.user.id); toast('Đã xoá tài khoản'); reload() } catch (e) { toast(errMsg(e), 'err') }
+  }
 
   return (
     <div className="px-5 pb-12 pt-6 sm:px-7">
       <PageHead title="Tài khoản học viên" sub="Admin tạo tài khoản bằng Gmail của học viên. Mỗi khoá có hạn 2 tháng kể từ ngày cấp quyền."
-        actions={<Button icon="plus" onClick={() => setCreate({ email: '', name: '', phone: '', courseId: courses.data?.[0]?.id || '', start: todayInput() })}>Tạo tài khoản</Button>} />
+        actions={<Button icon="plus" onClick={() => setCreate({ email: '', name: '', phone: '', courseIds: [], start: todayInput() })}>Tạo tài khoản</Button>} />
       <div className="mt-5 grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(190px,1fr))]">
         {[['Lượt học đang hoạt động', stats.data?.active ?? '…', ''], ['Hết hạn trong 14 ngày', stats.data?.expiring ?? '…', 'text-[#b45309]'], ['Chờ xác nhận chuyển khoản', stats.data?.pending ?? '…', 'text-cta'], ['Đã hết hạn', stats.data?.expired ?? '…', 'text-ink-3']].map(([k, v, c]) => (
           <div key={String(k)} className="rounded-[20px] bg-white p-5"><p className="text-[13px] text-ink-2">{k}</p><p className={`mt-1.5 text-[28px] font-extrabold ${c}`}>{v}</p></div>
@@ -92,7 +96,8 @@ export default function StudentsPage() {
                     </td>
                     <td className="px-2 py-3.5"><div className="flex flex-wrap gap-1.5">
                       <Button size="sm" variant="outline" onClick={() => reset(r)}>Cấp lại mật khẩu</Button>
-                      <Button size="sm" variant="outline" icon="plus" onClick={() => setCreate({ email: r.user.email, name: r.user.name, phone: r.user.phone || '', courseId: courses.data?.find(c => !r.enrollments.some(e => e.courseId === c.id && e.status !== 'expired'))?.id || courses.data?.[0]?.id || '', start: todayInput(), locked: true })}>Khoá học</Button>
+                      <Button size="sm" variant="outline" icon="plus" onClick={() => setCreate({ email: r.user.email, name: r.user.name, phone: r.user.phone || '', courseIds: [], start: todayInput(), locked: true })}>Khoá học</Button>
+                      <Button size="sm" variant="danger" onClick={() => remove(r)}>Xoá</Button>
                     </div></td>
                   </tr>
                 ))}
@@ -103,7 +108,7 @@ export default function StudentsPage() {
       </section>
 
       <Modal open={!!create} onClose={() => setCreate(null)} title={create?.locked ? 'Cấp thêm khoá học' : 'Tạo tài khoản học viên'}
-        footer={<><Button variant="secondary" onClick={() => setCreate(null)}>Huỷ</Button><Button loading={busy} onClick={doCreate}>{create?.locked ? 'Cấp quyền' : 'Tạo tài khoản'}</Button></>}>
+        footer={<><Button variant="secondary" onClick={() => setCreate(null)}>Huỷ</Button><Button loading={busy} disabled={!create?.courseIds.length} onClick={doCreate}>{create?.locked ? 'Cấp quyền' : 'Tạo tài khoản'}</Button></>}>
         {create && (
           <div className="flex flex-col gap-3.5">
             <Field label="Gmail đăng nhập" hint="Bắt buộc là địa chỉ …@gmail.com">{id => <Input id={id} type="email" value={create.email} disabled={create.locked} onChange={e => setCreate({ ...create, email: e.target.value })} placeholder="hocvien@gmail.com" />}</Field>
@@ -111,12 +116,27 @@ export default function StudentsPage() {
               <Field label="Họ và tên">{id => <Input id={id} value={create.name} disabled={create.locked} onChange={e => setCreate({ ...create, name: e.target.value })} />}</Field>
               <Field label="Số điện thoại / Zalo">{id => <Input id={id} value={create.phone} disabled={create.locked} onChange={e => setCreate({ ...create, phone: e.target.value })} />}</Field>
             </div>
-            <Field label="Khoá học">{id => <Select id={id} value={create.courseId} onChange={e => setCreate({ ...create, courseId: e.target.value })}>{courses.data?.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}</Select>}</Field>
+            <fieldset>
+              <legend className="mb-1.5 text-sm font-semibold">Khoá học <span className="font-normal text-ink-3">(chọn một hoặc nhiều)</span></legend>
+              <div className="grid max-h-56 gap-1 overflow-y-auto rounded-2xl border border-field p-2 sm:grid-cols-2">
+                {courses.data?.map(c => {
+                  const active = !!create.locked && rows.data?.some(r => r.user.email === create.email && r.enrollments.some(e => e.courseId === c.id && e.status !== 'expired'))
+                  return (
+                    <label key={c.id} className={`flex min-h-10 items-center gap-2 rounded-xl px-2.5 text-sm ${active ? 'text-ink-3' : 'cursor-pointer hover:bg-cream'}`}>
+                      <input type="checkbox" disabled={active} checked={create.courseIds.includes(c.id)}
+                        onChange={e => setCreate({ ...create, courseIds: e.target.checked ? [...create.courseIds, c.id] : create.courseIds.filter(x => x !== c.id) })} />
+                      <span>{c.title}{active && ' · đang học'}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            </fieldset>
             <div className="grid gap-3.5 sm:grid-cols-2">
               <Field label="Ngày cấp quyền">{id => <Input id={id} type="date" value={create.start} onChange={e => setCreate({ ...create, start: e.target.value })} />}</Field>
-              <Field label="Hết hạn (tự tính +2 tháng)">{id => <Input id={id} value={endPreview(create.start, courses.data?.find(c => c.id === create.courseId)?.durationMonths)} disabled />}</Field>
+              <Field label="Hết hạn (tự tính theo từng khoá)">{id => <Input id={id} value={create.courseIds.length > 1 ? 'Mỗi khoá tính riêng' : endPreview(create.start, courses.data?.find(c => c.id === create.courseIds[0])?.durationMonths)} disabled />}</Field>
             </div>
-            {!create.locked && <p className="rounded-xl bg-cream px-3.5 py-2.5 text-[13px] text-ink-2">Mật khẩu được tạo ngẫu nhiên và hiển thị sau khi tạo để bạn gửi cho học viên. Nếu Gmail đã có tài khoản, hệ thống chỉ cấp thêm khoá học.</p>}
+            {!create.locked && <Field label="Mật khẩu" hint="Để trống để tạo ngẫu nhiên. Tối thiểu 8 ký tự.">{id => <Input id={id} value={create.password ?? ''} autoComplete="new-password" onChange={e => setCreate({ ...create, password: e.target.value })} placeholder="Tự tạo ngẫu nhiên" />}</Field>}
+            {!create.locked && <p className="rounded-xl bg-cream px-3.5 py-2.5 text-[13px] text-ink-2">Mật khẩu hiển thị sau khi tạo để bạn gửi cho học viên. Nếu Gmail đã có tài khoản, hệ thống chỉ cấp thêm khoá học và giữ nguyên mật khẩu cũ.</p>}
           </div>
         )}
       </Modal>

@@ -1,14 +1,12 @@
-import type { ExamPlacement, LessonTree, PracticeTopicKind } from '@/api/types'
-import { DEFAULT_EXAM_FOLDER_TITLE, PRACTICE_TOPIC_KINDS, PRACTICE_TOPIC_TITLES, isDefaultExamFolder, topicDisplayTitle } from '@/lib/courseExams'
+import type { ExamCategory, ExamPlacement, LessonTree } from '@/api/types'
+import { DEFAULT_EXAM_FOLDER_TITLE, PRACTICE_TOPIC_KINDS, PRACTICE_TOPIC_TITLES, isDefaultExamFolder, jftCategories, selectJftCategory, topicDisplayTitle } from '@/lib/courseExams'
+import { useSettings } from '@/lib/auth'
 import { Field, Select } from './ui'
 
-export function ExamCategoryField({ value, onChange }: { value?: PracticeTopicKind | null; onChange: (value: PracticeTopicKind | null) => void }) {
-  return <Field label="Chuyên đề JFT">{id => <Select id={id} value={value ?? ''} onChange={e => {
-    const selected = e.target.value
-    onChange(PRACTICE_TOPIC_KINDS.find(kind => kind === selected) ?? null)
-  }}>
-    <option value="">Chỉ trong Tất cả (Luyện full đề)</option>
-    {PRACTICE_TOPIC_KINDS.map(kind => <option key={kind} value={kind}>{PRACTICE_TOPIC_TITLES[kind]}</option>)}
+export function ExamCategoryField({ value, onChange }: { value?: ExamCategory | null; onChange: (value: ExamCategory) => void }) {
+  const categories = jftCategories(useSettings())
+  return <Field label="Danh mục JFT">{id => <Select id={id} value={selectJftCategory(categories, value).id} onChange={e => onChange(e.target.value)}>
+    {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
   </Select>}</Field>
 }
 

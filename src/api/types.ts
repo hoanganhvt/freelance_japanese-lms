@@ -15,6 +15,12 @@ export interface User {
 
 export type CourseCategory = 'jft' | 'tokutei' | 'other'
 
+export interface CourseSeries {
+  id: ID
+  name: string
+  position: number
+}
+
 export interface Course {
   id: ID
   slug: string
@@ -31,6 +37,7 @@ export interface Course {
   highlights: string[]
   introYoutubeUrl?: string
   category?: CourseCategory
+  seriesId?: ID
   japaneseTitle?: string
   displayOrder?: number
 }
@@ -55,6 +62,12 @@ export interface Lesson {
 
 export type TopicKind = 'video' | 'kanji' | 'vocab' | 'grammar' | 'listening' | 'reading' | 'exam' | 'knowledge' | 'other'
 export type PracticeTopicKind = Exclude<TopicKind, 'video' | 'exam' | 'knowledge' | 'other'>
+export type ExamCategory = ID
+export interface JftCategory {
+  id: ExamCategory
+  name: string
+  position: number
+}
 
 export interface Topic {
   id: ID
@@ -78,7 +91,7 @@ export interface Item {
   body?: string // type = document / mô tả video
   quizId?: ID // type = quiz
   examId?: ID // type = exam
-  examCategory?: PracticeTopicKind | null
+  examCategory?: ExamCategory | null
   vocabulary?: boolean
 }
 
@@ -143,7 +156,7 @@ export interface ExamPlacement {
   lessonId?: ID
   topicId?: ID
   topicKind?: PracticeTopicKind
-  category?: PracticeTopicKind | null
+  category?: ExamCategory | null
 }
 
 export interface Exam {
@@ -209,6 +222,17 @@ export interface Registration {
   status: RegistrationStatus
   createdAt: string
   handledAt?: string
+}
+
+export interface FaqInput {
+  question: string
+  answer: string
+  published: boolean
+}
+
+export interface Faq extends FaqInput {
+  id: ID
+  order: number
 }
 
 export interface News {
@@ -306,6 +330,8 @@ export interface Settings {
   reviewsTitle?: string // dòng tiêu đề đen của mục cảm nhận ở trang chủ
   reviewsAccent?: string // dòng tiêu đề đỏ bên dưới
   social?: Partial<Record<SocialPlatform, SocialLink>> // trống url thì ẩn thẻ
+  courseSeries?: CourseSeries[]
+  jftCategories?: JftCategory[]
 }
 
 // ---------- Kiểu trả về tổng hợp ----------
@@ -373,6 +399,9 @@ export interface ProgressRow {
 export interface ParsedQuestion extends Omit<Question, 'id'> {
   confidence: 'ok' | 'check' | 'missing_answer'
   page?: number
+  requiredImage?: boolean
+  requiredAudio?: boolean
+  imageOptions?: number[]
 }
 
 export interface ImportResult {

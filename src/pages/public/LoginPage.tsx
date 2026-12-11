@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { homeFor, useAuth, useSettings } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/hooks'
 import { Button, Field, Input, Logo, Modal, errMsg } from '@/components/ui'
-import { Icon } from '@/components/Icon'
+import { CONTACTS } from '@/components/Social'
 import { API_MODE } from '@/api'
 
 export default function LoginPage() {
@@ -79,10 +79,13 @@ export default function LoginPage() {
       </div>
 
       <Modal open={forgot} onClose={() => setForgot(false)} title="Quên mật khẩu?" footer={<Button onClick={() => setForgot(false)} className="w-full">Đã hiểu</Button>}>
-        <p className="leading-relaxed text-[#4a4a4f]">Vì lý do bảo mật, mật khẩu chỉ được cấp lại bởi admin. Liên hệ admin kèm Gmail đăng nhập của bạn để nhận mật khẩu mới.</p>
-        <div className="mt-5 flex flex-col gap-2.5">
-          <div className="flex items-center gap-3 rounded-2xl bg-cream px-4 py-3.5"><span className="flex size-9 items-center justify-center rounded-full bg-sky text-[11px] font-extrabold text-white">Zalo</span><div><b>{s?.zalo}</b><p className="text-[13px] text-ink-2">Hotline: {s?.hotline}</p></div></div>
-          <div className="flex items-center gap-3 rounded-2xl bg-cream px-4 py-3.5"><span className="flex size-9 items-center justify-center rounded-full bg-cta text-white"><Icon name="mail" size={18} /></span><div><b>{s?.email}</b><p className="text-[13px] text-ink-2">Tiêu đề: Cấp lại mật khẩu + Gmail của bạn</p></div></div>
+        <p className="leading-relaxed text-[#4a4a4f]">Vì lý do bảo mật, mật khẩu chỉ được cấp lại bởi admin.<br />Liên hệ admin qua các liên hệ dưới đây kèm Gmail đăng nhập của bạn để nhận mật khẩu mới.</p>
+        <div className="mt-5 grid grid-cols-3 gap-2.5">
+          {CONTACTS.map(({ name, href, image }) => (
+            <a key={name} href={href} target="_blank" rel="noreferrer" className="flex flex-col items-center gap-1.5 rounded-2xl bg-cream px-2 py-3.5 text-sm font-bold hover:bg-[#eeeef1]">
+              <img src={image} alt="" width={32} height={32} className="rounded-lg" />{name}
+            </a>
+          ))}
         </div>
       </Modal>
     </div>

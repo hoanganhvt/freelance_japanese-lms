@@ -1,23 +1,27 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '@/api'
 import type { Course, CourseCategory } from '@/api/types'
-import { COURSE_CATEGORIES, compareCourseOrder, courseCategory } from '@/lib/courseCatalog'
+import { COURSE_CATEGORIES, compareCourseOrder, courseCategory, courseSeriesFor, courseSeries } from '@/lib/courseCatalog'
+import { useSettings } from '@/lib/auth'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
 import { PageHead } from '@/layouts/DashLayout'
-import { Badge, Button, Empty, ErrorBox, Field, Input, KanjiBadge, Modal, PageLoading, Segmented, Select, Textarea, Toggle, errMsg, useToast } from '@/components/ui'
+import { Badge, Button, Empty, ErrorBox, Field, Input, KanjiBadge, LinkButton, Modal, PageLoading, Select, Textarea, Toggle, errMsg, useToast } from '@/components/ui'
 import { fmtMoney } from '@/lib/utils'
 
 export default function CoursesAdminPage() {
   useDocumentTitle('Khoá học')
   const toast = useToast()
   const list = useAsync(() => api.admin.courses())
-  const [filter, setFilter] = useState<CourseCategory | 'all'>('all')
+  const groups = courseSeries(useSettings())
+  const [params, setParams] = useSearchParams()
+  const filter = groups.find(series => series.id === params.get('series'))?.id ?? ''
+  const setFilter = (id: string) => setParams(id ? { series: id } : {})
   const [edit, setEdit] = useState<Partial<Course> | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const category = edit?.category ?? 'other'
-  const visible = (list.data ?? []).filter(course => filter === 'all' || courseCategory(course) === filter).sort(compareCourseOrder)
+  const visible = (list.data ?? []).filter(course => !filter || courseSeriesFor(course, groups).id === filter).sort(compareCourseOrder)
 
   async function save() {
     if (!edit) return
@@ -27,11 +31,17 @@ export default function CoursesAdminPage() {
     setBusy(true)
     try {
       const saved = await api.admin.saveCourse({ ...edit, title: edit.title.trim(), japaneseTitle: edit.japaneseTitle?.trim() })
-      if (filter !== 'all') setFilter(courseCategory(saved))
+      if (filter) setFilter(courseSeriesFor(saved, groups).id)
       setEdit(null)
       toast('Đã lưu khoá học')
       await list.reload()
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+
+  function newCourse() {
+    const category = !filter || filter === 'tokutei' ? 'tokutei' : filter === 'jft' ? 'jft' : 'other'
+    setEdit({ title: '', code: '', price: null, color: '#e5484d', icon: '日', durationMonths: 2, published: false, highlights: [],
+      category, seriesId: filter, displayOrder: 100 })
   }
 
   async function remove(course: Course) {
@@ -50,20 +60,23 @@ export default function CoursesAdminPage() {
 
   return (
     <div className="px-5 pb-12 pt-6 sm:px-7">
-      <PageHead title="Chương trình học" sub="Quản lý đề Ôn JFT và nội dung theo từng ngành Tokutei."
-        actions={<Button icon="plus" onClick={() => setEdit({ title: '', code: '', price: null, color: '#e5484d', icon: '日', durationMonths: 2, published: false, highlights: [], category: filter === 'all' ? 'tokutei' : filter, displayOrder: 100 })}>Khoá học mới</Button>} />
-      <div className="mt-5">
-        <Segmented value={filter} onChange={setFilter} className="flex-wrap rounded-2xl" options={[{ value: 'all', label: 'Tất cả' }, { value: 'jft', label: 'Ôn JFT' }, { value: 'tokutei', label: 'Tokutei' }, { value: 'other', label: 'Khóa khác' }]} />
+      <PageHead title="Khóa học" sub="Gắn khóa học vào series và quản lý nội dung, đề thi."
+        actions={<><LinkButton to="/admin/series" variant="outline">Quản lý series</LinkButton><Button icon="plus" onClick={newCourse}>Khoá học mới</Button></>} />
+      <div className="mt-5 max-w-md">
+        <Field label="Lọc theo series">{id => <Select id={id} value={filter} onChange={e => setFilter(e.target.value)}>
+          <option value="">Tất cả series</option>
+          {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+        </Select>}</Field>
       </div>
       {list.loading ? <PageLoading /> : list.error ? <ErrorBox error={list.error} onRetry={list.reload} /> : (
         <section className="mt-5 overflow-x-auto rounded-[22px] bg-white p-5">
           {visible.length ? <table className="w-full min-w-[860px] border-collapse text-sm">
-            <thead><tr className="text-left text-ink-2"><th className="px-2 py-2.5 font-semibold">Khoá học</th><th className="px-2 py-2.5 font-semibold">Nhóm hiển thị</th><th className="px-2 py-2.5 font-semibold">Học phí</th><th className="px-2 py-2.5 font-semibold">Nội dung</th><th className="px-2 py-2.5 font-semibold">Giáo viên</th><th className="px-2 py-2.5 font-semibold">Trạng thái</th><th /></tr></thead>
+            <thead><tr className="text-left text-ink-2"><th className="px-2 py-2.5 font-semibold">Khoá học</th><th className="px-2 py-2.5 font-semibold">Series</th><th className="px-2 py-2.5 font-semibold">Học phí</th><th className="px-2 py-2.5 font-semibold">Nội dung</th><th className="px-2 py-2.5 font-semibold">Giáo viên</th><th className="px-2 py-2.5 font-semibold">Trạng thái</th><th /></tr></thead>
             <tbody>
               {visible.map(c => (
                 <tr key={c.id} className="border-t border-[#f0f0f2]">
                   <td className="px-2 py-3"><div className="flex items-center gap-3"><KanjiBadge char={c.icon} color={c.color} size={36} /><div><b>{c.title}</b>{c.japaneseTitle && <p lang="ja" className="font-jp text-xs">{c.japaneseTitle}</p>}<div className="text-xs text-ink-2">Mã {c.code} · /{c.slug}</div></div></div></td>
-                  <td className="px-2 py-3"><Badge tone={courseCategory(c) === 'jft' ? 'blue' : courseCategory(c) === 'tokutei' ? 'green' : 'gray'}>{COURSE_CATEGORIES[courseCategory(c)]}</Badge><p className="mt-1 text-xs text-ink-2">Thứ tự {c.displayOrder ?? 100}</p></td>
+                  <td className="px-2 py-3"><Badge tone={courseCategory(c) === 'jft' ? 'blue' : courseCategory(c) === 'tokutei' ? 'green' : 'gray'}>{courseSeriesFor(c, groups).name}</Badge><p className="mt-1 text-xs text-ink-2">Thứ tự {c.displayOrder ?? 100}</p></td>
                   <td className="px-2 py-3">{fmtMoney(c.price)}</td>
                   <td className="px-2 py-3 text-ink-2">{courseCategory(c) !== 'jft' && `${c.lessonCount} bài · `}{c.examCount} đề</td>
                   <td className="px-2 py-3">{c.teacherName || '—'}<p className="text-xs text-ink-2">{c.durationMonths} tháng</p></td>
@@ -77,7 +90,7 @@ export default function CoursesAdminPage() {
                 </tr>
               ))}
             </tbody>
-          </table> : <Empty title="Chưa có khóa học trong nhóm này" />}
+          </table> : <Empty title="Chưa có khóa học trong series này" />}
         </section>
       )}
 
@@ -86,10 +99,16 @@ export default function CoursesAdminPage() {
         {edit && (
           <div className="grid gap-3.5 sm:grid-cols-2">
             <Field label="Tên khoá học" className="sm:col-span-2">{id => <Input id={id} value={edit.title || ''} onChange={e => setEdit({ ...edit, title: e.target.value })} />}</Field>
-            <Field label="Loại khóa học" hint={category === 'jft' ? 'Nhóm JFT luôn ở đầu trang khóa học.' : category === 'tokutei' ? 'Mỗi khóa là một thẻ ngành trong nhóm Tokutei.' : 'Hiện bên dưới JFT và Tokutei.'}>
+            <Field label="Loại khóa học" hint="Quy định cách tổ chức bài học và đề thi trong khóa.">
               {id => <Select id={id} value={category} onChange={e => setEdit({ ...edit, category: e.target.value as CourseCategory })}>{Object.entries(COURSE_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select>}
             </Field>
-            <Field label="Thứ tự trong nhóm" hint={category === 'jft' ? 'Khóa đang mở có số nhỏ nhất sẽ hiện sáu chuyên đề ở đầu trang.' : 'Số nhỏ hơn xuất hiện trước trong cùng nhóm.'}>
+            <Field label="Series khóa học" hint="Bài học và đề thi đi theo khóa học khi chuyển series.">
+              {id => <Select id={id} value={edit.seriesId ?? ''} onChange={e => setEdit({ ...edit, seriesId: e.target.value })}>
+                <option value="">Series mặc định</option>
+                {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+              </Select>}
+            </Field>
+            <Field label="Thứ tự trong series" hint="Số nhỏ hơn xuất hiện trước trong cùng series.">
               {id => <Input id={id} type="number" min={1} max={9999} step={1} value={edit.displayOrder ?? ''} onChange={e => setEdit({ ...edit, displayOrder: e.target.value === '' ? undefined : Number(e.target.value) })} />}
             </Field>
             {category !== 'other' && <Field label="Tên tiếng Nhật" className="sm:col-span-2" hint="Không bắt buộc. Tên này xuất hiện trên trang khóa học.">{id => <Input id={id} lang="ja" className="font-jp" maxLength={120} value={edit.japaneseTitle ?? ''} onChange={e => setEdit({ ...edit, japaneseTitle: e.target.value })} />}</Field>}

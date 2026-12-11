@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createCatalog } from '../src/api/catalog'
+import { courseCategory } from '../src/lib/courseCatalog'
 import { genPassword } from '../src/lib/utils'
 import { hashPassword } from '../worker/security'
 
@@ -26,7 +27,10 @@ assert(data.lessons.every(lesson => data.courses.some(course => course.id === le
 const batch = [
   { sql: 'UPDATE lms_revision SET rev = rev + 1 WHERE id = 1' },
   { sql: 'INSERT OR IGNORE INTO users (id, data) VALUES (?, ?)', params: [admin.id, JSON.stringify(admin)] },
-  ...data.courses.map(({ id, ...course }) => ({ sql: 'INSERT OR IGNORE INTO courses (id, data) VALUES (?, ?)', params: [id, JSON.stringify({ id, ...course })] })),
+  ...data.courses.map(course => ({
+    sql: 'INSERT OR IGNORE INTO courses (id, data, series_id) VALUES (?, ?, ?)',
+    params: [course.id, JSON.stringify(course), courseCategory(course)],
+  })),
   { sql: 'INSERT OR IGNORE INTO lms_records (kind, id, data) VALUES (?, ?, ?)', params: ['settings', 'site', JSON.stringify(data.settings)] },
   ...(['lessons', 'topics', 'items', 'quizzes', 'exams', 'news'] as const).flatMap(kind =>
     data[kind].map(row => ({ sql: 'INSERT OR IGNORE INTO lms_records (kind, id, data) VALUES (?, ?, ?)', params: [kind, row.id, JSON.stringify(row)] }))),

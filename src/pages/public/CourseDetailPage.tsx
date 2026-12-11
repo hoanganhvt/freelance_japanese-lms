@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '@/api'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
-import { useAuth } from '@/lib/auth'
+import { useAuth, useSettings } from '@/lib/auth'
 import { ErrorBox, LinkButton, PageLoading, Badge, btnClass } from '@/components/ui'
 import { CourseTopicGrid, PRACTICE_SECTIONS, publicPracticeItems } from '@/components/CourseTopics'
 import { CourseExamList } from '@/components/CourseExamList'
@@ -10,8 +10,8 @@ import { useFanpageUrl } from '@/components/Social'
 import { Icon } from '@/components/Icon'
 import { YouTubeEmbed } from '@/components/media'
 import { TOPIC_META, cx, fmtMoney } from '@/lib/utils'
-import { courseCategory } from '@/lib/courseCatalog'
-import { matchesPracticeSection, topicDisplayTitle } from '@/lib/courseExams'
+import { courseCategory, courseSeriesFor, courseSeries } from '@/lib/courseCatalog'
+import { jftCategories, matchesPracticeSection, topicDisplayTitle } from '@/lib/courseExams'
 import { ProgramCurriculum } from '@/components/Curriculum'
 
 const ITEM_LABEL = { video: 'Video', exam: 'Đề thi', quiz: 'Bài tập', document: 'Tài liệu' }
@@ -20,6 +20,8 @@ export default function CourseDetailPage() {
   const { slug = '' } = useParams()
   const [params] = useSearchParams()
   const { user } = useAuth()
+  const settings = useSettings()
+  const groups = courseSeries(settings)
   const fanpageUrl = useFanpageUrl()
   const { data, error, loading, reload } = useAsync(() => api.pub.course(slug), [slug])
   const myCourses = useAsync(() => user?.role === 'student' && data && courseCategory(data.course) !== 'other'
@@ -37,10 +39,11 @@ export default function CourseDetailPage() {
   if (loading) return <PageLoading />
   if (error) return <ErrorBox error={error} onRetry={reload} />
   const { course: c, lessons } = data!
+  const group = courseSeriesFor(c, groups)
   if (courseCategory(c) !== 'other') {
     const enrolled = user?.role === 'student' && myCourses.data?.some(entry =>
       entry.course.id === c.id && entry.status !== 'expired' && Date.parse(entry.enrollment.startDate) <= Date.now())
-    return <ProgramCurriculum course={c} lessons={lessons} resources={data!.resources} path={`/khoa-hoc/${slug}`} home="/" enrolled={enrolled}
+    return <ProgramCurriculum course={c} group={group} lessons={lessons} resources={data!.resources} categories={jftCategories(settings)} path={`/khoa-hoc/${slug}`} home="/" enrolled={enrolled}
       actionFor={(lesson, item, section) => {
         if (!enrolled && !lesson.isFree) return `/dang-ky/${slug}`
         if (item.examId) {
@@ -60,7 +63,7 @@ export default function CourseDetailPage() {
     <>
       <div className="bg-cream">
         <div className="mx-auto max-w-[1200px] px-6 pb-12 pt-7">
-          <p className="text-sm text-ink-2"><Link to="/" className="hover:text-ink">Trang chủ</Link> / <Link to="/khoa-hoc" className="hover:text-ink">Khoá học</Link> / <span className="text-ink">{c.title}</span></p>
+          <p className="text-sm text-ink-2"><Link to="/" className="hover:text-ink">Trang chủ</Link> / <Link to={`/khoa-hoc#${group.id}`} className="hover:text-ink">{group.name}</Link> / <span className="text-ink">{c.title}</span></p>
           <div className="mt-5 flex flex-wrap items-start gap-10">
             <div className="min-w-0 flex-[999_1_560px]">
               {freeLesson && <Badge tone="red">Bài {freeLesson.order} học thử miễn phí</Badge>}

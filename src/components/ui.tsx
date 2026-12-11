@@ -173,6 +173,7 @@ export function CopyButton({ text, label = 'Sao chép', className }: { text: str
   const [done, setDone] = useState(false)
   return (
     <button type="button" className={cx('inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-[13px] font-bold text-cta-deep hover:bg-cream', className)}
+      aria-label={label ? undefined : done ? 'Đã chép' : 'Sao chép'} title={label ? undefined : 'Sao chép'}
       onClick={async () => { try { await navigator.clipboard.writeText(text) } catch { /* trình duyệt chặn clipboard */ } setDone(true); setTimeout(() => setDone(false), 1800) }}>
       <Icon name={done ? 'check' : 'copy'} size={14} /> {done ? 'Đã chép' : label}
     </button>

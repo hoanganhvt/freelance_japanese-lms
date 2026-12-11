@@ -1,8 +1,11 @@
 // Synthetic accounts and activity used by the local demo.
 import type { Attempt, Enrollment, Feedback, PracticeProgress, Registration, Review } from '../types'
 import type { DB } from '../state'
+import { courseSeries } from '../../lib/courseCatalog'
+import { jftCategories } from '../../lib/courseExams'
 import { createCatalog } from '../catalog'
 import { DAY, addMonths, scoreFor } from '../../lib/utils'
+import { seedFaqs } from './faqs'
 
 export function createSeed(): DB {
   const now = Date.now()
@@ -96,5 +99,5 @@ export function createSeed(): DB {
     { id: 'rv-4', userId: 'u-an', name: 'Nguyễn Văn An', courseId: 'c-n5', rating: 5, content: 'Bài tập có chấm điểm ngay nên mình biết sai chỗ nào để ôn lại.', status: 'pending', createdAt: ago(1) },
   ]
 
-  return { ...catalog, version: 1, users, sessions: {}, enrollments, progress, watched, attempts, registrations, feedbacks, reviews, activity: { 'u-an': ago(0), 'u-mai': ago(3), 'u-phuc': ago(6) } }
+  return { ...catalog, courseSeries: courseSeries(), jftCategories: jftCategories(), version: 1, users, sessions: {}, enrollments, progress, watched, attempts, registrations, faqs: seedFaqs(), feedbacks, reviews, activity: { 'u-an': ago(0), 'u-mai': ago(3), 'u-phuc': ago(6) } }
 }

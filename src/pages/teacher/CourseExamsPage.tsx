@@ -4,11 +4,12 @@ import { api } from '@/api'
 import type { CourseOutline, ExamPlacement } from '@/api/types'
 import { CourseExamList } from '@/components/CourseExamList'
 import { ExamCategoryField, ExamPlacementFields } from '@/components/ExamPlacementFields'
-import { Button, ErrorBox, LinkButton, PageLoading, errMsg, useToast } from '@/components/ui'
+import { Button, ErrorBox, Field, Input, LinkButton, Modal, PageLoading, Select, errMsg, useToast } from '@/components/ui'
 import { PageHead } from '@/layouts/DashLayout'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
-import { courseCategory } from '@/lib/courseCatalog'
-import { PRACTICE_TOPIC_KINDS, examCategory } from '@/lib/courseExams'
+import { useReplaceSettings, useSettings } from '@/lib/auth'
+import { courseCategory, courseSeriesFor, courseSeries } from '@/lib/courseCatalog'
+import { examCategory, jftCategories, selectJftCategory } from '@/lib/courseExams'
 import { JFT_SECTIONS, uid } from '@/lib/utils'
 
 export default function CourseExamsPage({ admin }: { admin?: boolean }) {
@@ -37,30 +38,62 @@ export function CourseExamManager({ outline, reload, admin, coursePicker, embedd
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const toast = useToast()
+  const settings = useSettings()
+  const replaceSettings = useReplaceSettings()
+  const group = courseSeriesFor(course, courseSeries(settings))
+  const categories = jftCategories(settings)
+  const [categoryForm, setCategoryForm] = useState<{ action: 'add' | 'rename' | 'delete'; id?: string; name: string; target?: string } | null>(null)
+  const [categoryError, setCategoryError] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
   const [placement, setPlacement] = useState<ExamPlacement>({})
   const [busy, setBusy] = useState(false)
   const category = courseCategory(course)
   const program = category === 'other' ? undefined : category
-  const selected = PRACTICE_TOPIC_KINDS.find(kind => kind === params.get('chuyen-de')) ?? ''
+  const current = selectJftCategory(categories, params.get('chuyen-de'))
+  const selected = current.id
   const editorParams = new URLSearchParams({ khoa: courseId })
-  if (selected) editorParams.set('chuyen-de', selected)
+  if (program === 'jft') editorParams.set('chuyen-de', selected)
   const editorQuery = `?${editorParams}`
 
   async function move(itemId: string) {
     setBusy(true)
     try {
-      await api.teacher.moveExam(courseId, itemId, placement)
+      await api.teacher.moveExam(courseId, itemId, program === 'jft'
+        ? { category: selectJftCategory(categories, placement.category).id } : placement)
       setEditing(null)
       toast('Đã cập nhật đề thi')
       await reload()
     } catch (error) { toast(errMsg(error), 'err') } finally { setBusy(false) }
   }
 
+  function editCategory(action: 'add' | 'rename' | 'delete') {
+    setCategoryError('')
+    setCategoryForm(action === 'add' ? { action, name: '' } : { action, id: selected, name: current.name })
+  }
+
+  async function saveCategory() {
+    if (!categoryForm || busy) return
+    const { action, id, name, target } = categoryForm
+    setBusy(true)
+    setCategoryError('')
+    try {
+      const updated = action === 'delete' && id ? await api.admin.deleteJftCategory(id, target) : await api.admin.saveJftCategory({ id, name })
+      replaceSettings(updated)
+      const nextId = action === 'add' ? jftCategories(updated).at(-1)!.id : action === 'delete' ? target : id
+      const next = new URLSearchParams(params)
+      next.set('chuyen-de', selectJftCategory(jftCategories(updated), nextId).id)
+      setParams(next, { preventScrollReset: true })
+      setCategoryForm(null)
+      setEditing(null)
+      toast(action === 'delete' ? 'Đã xóa danh mục' : 'Đã lưu danh mục')
+      if (action === 'delete') await reload()
+    } catch (error) { setCategoryError(errMsg(error)) } finally { setBusy(false) }
+  }
+
   async function createDraft() {
     setBusy(true)
     try {
-      const exam = await api.teacher.createExam(courseId, {}, {
+      const exam = await api.teacher.createExam(courseId, program === 'jft' ? { category: selected } : {}, {
         id: uid('ex-'), title: 'Đề thi mới', durationMin: 30, scale: 250, passMark: 200,
         maxPlays: 2, source: 'manual', sections: JFT_SECTIONS, questions: [], published: false,
       })
@@ -81,8 +114,8 @@ export function CourseExamManager({ outline, reload, admin, coursePicker, embedd
 
   const actions = <>
     {program === 'jft' && course.published && <LinkButton to={`/khoa-hoc/${course.slug}`} variant="outline" icon="eye">Trang học viên</LinkButton>}
-    {program && <Button variant="outline" icon="plus" loading={busy} onClick={createDraft}>Soạn đề mới</Button>}
-    <LinkButton to={`${base}/import?khoa=${encodeURIComponent(courseId)}`} icon="upload">Nhập đề thi</LinkButton>
+    <Button variant="outline" icon="plus" loading={busy} onClick={createDraft}>Soạn đề mới</Button>
+    <LinkButton to={`${base}/import${editorQuery}`} icon="upload">Nhập đề thi</LinkButton>
   </>
 
   return (
@@ -91,24 +124,28 @@ export function CourseExamManager({ outline, reload, admin, coursePicker, embedd
         crumb={program === 'jft'
           ? admin ? <Link to="/admin/khoa-hoc" className="hover:text-ink">‹ Chương trình học</Link> : undefined
           : <Link to={`${admin ? '/admin/khoa-hoc/noi-dung' : base}?khoa=${encodeURIComponent(courseId)}`} className="hover:text-ink">‹ Nội dung khóa học</Link>}
-        title={`${program === 'tokutei' ? 'Đề mô phỏng' : program === 'jft' ? 'Ôn JFT' : 'Đề thi'} · ${course.title}`}
+        title={`${program === 'tokutei' ? 'Đề mô phỏng' : program === 'jft' ? group.name : 'Đề thi'} · ${course.title}`}
         actions={actions}
       />}
       {coursePicker && <div className="mt-5 max-w-md">{coursePicker}</div>}
       <div className="mt-5">
-        <CourseExamList lessons={lessons} program={program} jftCategory={selected} onJftCategoryChange={kind => {
+        {admin && program === 'jft' && <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Quản lý danh mục JFT">
+          <Button variant="outline" icon="plus" disabled={busy} onClick={() => editCategory('add')}>Thêm danh mục</Button>
+          <Button variant="outline" icon="edit" disabled={busy} aria-label={`Sửa tên ${current.name}`} onClick={() => editCategory('rename')}>Sửa tên mục đang chọn</Button>
+          <Button variant="danger" icon="trash" disabled={busy || categories.length <= 1} aria-label={`Xóa ${current.name}`} onClick={() => editCategory('delete')}>Xóa mục đang chọn</Button>
+        </div>}
+        <CourseExamList lessons={lessons} program={program} categories={categories} jftCategory={selected} onJftCategoryChange={kind => {
           setEditing(null)
           const next = new URLSearchParams(params)
           next.set('khoa', courseId)
-          if (kind) next.set('chuyen-de', kind)
-          else next.delete('chuyen-de')
+          next.set('chuyen-de', kind)
           setParams(next, { preventScrollReset: true })
         }} actionFor={(lesson, item, topic) => (
           <div className="flex flex-wrap items-center gap-2">
             {program !== 'tokutei' && <Button variant="outline" size="sm" disabled={busy} aria-expanded={editing === item.id} onClick={() => {
               setEditing(editing === item.id ? null : item.id)
               setPlacement(program === 'jft' ? { category: examCategory(item, topic) } : { lessonId: lesson.id, topicId: topic.id })
-            }}>{program === 'jft' ? 'Đổi chuyên đề' : 'Đổi vị trí'}</Button>}
+            }}>{program === 'jft' ? 'Đổi danh mục' : 'Đổi vị trí'}</Button>}
             {item.examId && <LinkButton to={`${base}/de-thi/${encodeURIComponent(item.examId)}${editorQuery}`} size="sm" icon="edit">Sửa đề</LinkButton>}
             {program && <Button variant="danger" size="sm" icon="trash" aria-label={`Gỡ đề ${item.title} khỏi danh sách`} disabled={busy} onClick={() => void removeFromList(item.id, item.title)} />}
           </div>
@@ -125,6 +162,29 @@ export function CourseExamManager({ outline, reload, admin, coursePicker, embedd
           </form>
         )} />
       </div>
+      <Modal open={!!categoryForm} onClose={() => { if (!busy) setCategoryForm(null) }}
+        title={categoryForm?.action === 'delete' ? 'Xóa danh mục JFT' : categoryForm?.action === 'rename' ? 'Sửa tên danh mục JFT' : 'Thêm danh mục JFT'}
+        footer={<><Button variant="outline" disabled={busy} onClick={() => setCategoryForm(null)}>Hủy</Button>
+          <Button type="submit" form="jft-category-form" loading={busy}
+            variant={categoryForm?.action === 'delete' ? 'danger' : 'dark'}
+            disabled={categoryForm?.action !== 'delete' && !categoryForm?.name.trim()}>
+            {categoryForm?.action === 'delete' ? 'Xóa danh mục' : 'Lưu danh mục'}
+          </Button></>}>
+        {categoryForm && <form id="jft-category-form" onSubmit={event => { event.preventDefault(); void saveCategory() }} className="grid gap-3">
+          {categoryForm.action === 'delete' ? <>
+            <p className="break-words text-sm">Xóa <strong>{categoryForm.name}</strong> khỏi danh mục của tất cả khóa JFT?</p>
+            <Field label="Chuyển đề sang danh mục" hint="Bắt buộc nếu danh mục đang có đề. Kết quả thi được giữ lại.">
+              {id => <Select id={id} disabled={busy} value={categoryForm.target ?? ''} onChange={event => setCategoryForm({ ...categoryForm, target: event.target.value || undefined })}>
+                <option value="">Chọn danh mục nhận đề</option>
+                {categories.filter(entry => entry.id !== categoryForm.id).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              </Select>}
+            </Field>
+          </> : <Field label="Tên danh mục" hint="Áp dụng cho tất cả khóa JFT.">
+            {id => <Input id={id} required maxLength={120} disabled={busy} value={categoryForm.name} onChange={event => setCategoryForm({ ...categoryForm, name: event.target.value })} />}
+          </Field>}
+          {categoryError && <p role="alert" className="break-words text-sm text-red-700">{categoryError}</p>}
+        </form>}
+      </Modal>
     </div>
   )
 }

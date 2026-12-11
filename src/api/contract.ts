@@ -1,5 +1,5 @@
 import type {
-  Attempt, AttemptWithExam, CourseOutline, CourseSummary, Course, Enrollment, Exam, ExamPlacement, Feedback, FeedbackStatus, ImportResult, PublicReview, Review, ReviewStatus, Item, Lesson,
+  Attempt, AttemptWithExam, CourseOutline, CourseSummary, Course, Enrollment, Exam, ExamPlacement, Faq, FaqInput, Feedback, FeedbackStatus, ImportResult, PublicReview, Review, ReviewStatus, Item, Lesson,
   CourseResource, LessonView, MyCourse, News, ProgressRow, Quiz, Registration, RegistrationStatus, Settings, StudentCourse, StudentRow, Topic, User, ID,
 } from './types'
 
@@ -19,6 +19,7 @@ export interface Api {
     trialLesson(slug: string): Promise<LessonView>
     news(): Promise<News[]>
     newsItem(slug: string): Promise<News>
+    faqs(): Promise<Faq[]>
     createRegistration(input: { name: string; email: string; phone: string; courseId: ID }): Promise<Registration>
     createFeedback(input: { name: string; contact: string; message: string }): Promise<void>
     reviews(): Promise<PublicReview[]>
@@ -62,29 +63,42 @@ export interface Api {
     createExam(courseId: ID, placement: ExamPlacement, exam: Omit<Exam, 'courseId'>): Promise<Exam>
     moveExam(courseId: ID, itemId: ID, placement: ExamPlacement): Promise<Item>
     importGoogleForm(url: string): Promise<ImportResult>
+    pdfImportEnabled(): Promise<boolean>
+    importPdf(file: File): Promise<ImportResult>
     progress(courseId: ID): Promise<ProgressRow[]>
     studentAttempts(userId: ID, courseId: ID): Promise<AttemptWithExam[]>
   }
   admin: {
+    faqs(): Promise<Faq[]>
+    saveFaq(input: FaqInput & { id?: ID }): Promise<Faq>
+    deleteFaq(id: ID): Promise<void>
     stats(): Promise<{ active: number; expiring: number; expired: number; pending: number; feedback: number; reviews: number; students: number }>
     students(): Promise<StudentRow[]>
-    createAccount(input: { email: string; name: string; phone?: string; courseId: ID; startDate: string }): Promise<{ user: User; password: string | null; enrollment: Enrollment }>
+    createAccount(input: { email: string; name: string; phone?: string; courseIds: ID[]; startDate: string; password?: string }): Promise<{ user: User; password: string | null; enrollments: Enrollment[] }>
     setEnrollmentStart(enrollmentId: ID, startDate: string): Promise<Enrollment>
     removeEnrollment(enrollmentId: ID): Promise<void>
+    /** Xoá hẳn tài khoản cùng quyền học, bài làm, tiến độ và phiên đăng nhập. */
+    deleteUser(userId: ID): Promise<void>
     resetPassword(userId: ID): Promise<{ password: string }>
     staff(): Promise<User[]>
-    createStaff(input: { email: string; name: string; role: 'teacher' | 'admin' }): Promise<{ user: User; password: string }>
+    createStaff(input: { email: string; name: string; role: 'teacher' | 'admin'; password?: string }): Promise<{ user: User; password: string }>
     registrations(status?: RegistrationStatus): Promise<Registration[]>
     confirmRegistration(id: ID, startDate: string): Promise<{ user: User; password: string | null; enrollment: Enrollment }>
     rejectRegistration(id: ID): Promise<void>
     courses(): Promise<CourseSummary[]>
     saveCourse(input: Partial<Course>): Promise<Course>
+    saveCourseSeries(input: { id?: ID; name: string }): Promise<Settings>
+    deleteCourseSeries(id: ID, targetSeriesId?: ID): Promise<Settings>
+    saveJftCategory(input: { id?: ID; name: string }): Promise<Settings>
+    deleteJftCategory(id: ID, targetCategoryId?: ID): Promise<Settings>
     deleteCourse(id: ID): Promise<void>
     news(): Promise<News[]>
     saveNews(input: Partial<News>): Promise<News>
     deleteNews(id: ID): Promise<void>
     settings(): Promise<Settings>
     saveSettings(s: Settings): Promise<Settings>
+    pdfImportSettings(): Promise<{ configured: boolean; fromWorker?: boolean }>
+    savePdfImportKey(apiKey: string): Promise<{ configured: boolean; fromWorker?: boolean }>
     feedbacks(status?: FeedbackStatus): Promise<Feedback[]>
     setFeedbackStatus(id: ID, status: FeedbackStatus): Promise<Feedback>
     deleteFeedback(id: ID): Promise<void>

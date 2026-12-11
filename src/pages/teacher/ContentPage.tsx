@@ -9,7 +9,8 @@ import { Icon } from '@/components/Icon'
 import { YouTubeEmbed } from '@/components/media'
 import { QuestionListEditor, UploadButton } from '@/components/QuestionEditor'
 import { LESSON_CONTENT, TOKUTEI_SECTIONS } from '@/lib/tokutei'
-import { COURSE_CATEGORIES, courseCategory } from '@/lib/courseCatalog'
+import { courseCategory, courseSeriesFor, courseSeries } from '@/lib/courseCatalog'
+import { useSettings } from '@/lib/auth'
 import { topicDisplayTitle } from '@/lib/courseExams'
 import { CourseExamManager } from './CourseExamsPage'
 import { ResourceEditor } from './ResourceEditor'
@@ -22,6 +23,7 @@ const ITEM_ICON: Record<ItemType, [string, string]> = { video: ['play', '#1d1d1f
 export default function ContentPage({ admin = false }: { admin?: boolean }) {
   useDocumentTitle('Quản lý nội dung')
   const toast = useToast()
+  const groups = courseSeries(useSettings())
   const [sp, setSp] = useSearchParams()
   const courses = useAsync(() => api.teacher.courses())
   const base = admin ? '/admin' : '/giao-vien'
@@ -43,6 +45,7 @@ export default function ContentPage({ admin = false }: { admin?: boolean }) {
 
   const lessons = courseOutline?.lessons || []
   const category = courseOutline && courseCategory(courseOutline.course)
+  const group = courseOutline && courseSeriesFor(courseOutline.course, groups)
   const reload = () => outline.reload()
   const find = () => {
     if (!sel) return {}
@@ -107,7 +110,7 @@ export default function ContentPage({ admin = false }: { admin?: boolean }) {
     return (
       <div className="px-5 pb-12 pt-6 sm:px-7">
         <PageHead title={courseOutline.course.title}
-          crumb={admin ? <Link to="/admin/khoa-hoc" className="hover:text-ink">‹ Chương trình học</Link> : 'Luyện thi Tokutei'}
+          crumb={admin ? <Link to="/admin/khoa-hoc" className="hover:text-ink">‹ Chương trình học</Link> : group?.name}
           actions={courseOutline.course.published && <LinkButton to={`/khoa-hoc/${courseOutline.course.slug}`} variant="outline" icon="eye">Trang học viên</LinkButton>} />
         <div className="mt-5 max-w-md">
           <Field label="Khóa học">{id => <Select id={id} value={courseId} onChange={e => selectCourse(e.target.value)}>{courseOptions}</Select>}</Field>
@@ -131,7 +134,7 @@ export default function ContentPage({ admin = false }: { admin?: boolean }) {
       <PageHead
         title={<Select aria-label="Chọn khoá học" value={courseId} onChange={e => selectCourse(e.target.value)} className="!w-auto max-w-full !border-0 !bg-transparent !py-0 !pl-0 !pr-8 text-[26px] font-extrabold !ring-0">{courseOptions}</Select>}
         crumb={admin ? <Link to="/admin/khoa-hoc" className="hover:text-ink">‹ Quản lý khoá học</Link> : 'Khoá học'}
-        sub={admin && category ? COURSE_CATEGORIES[category] : undefined}
+        sub={admin ? group?.name : undefined}
         actions={courseOutline && <>
           <Badge tone={courseOutline.course.published ? 'green' : 'gray'}>{courseOutline.course.published ? 'Đang bán' : 'Chưa xuất bản'}</Badge>
           {courseOutline.course.published && <LinkButton to={`/khoa-hoc/${courseOutline.course.slug}`} variant="outline" size="sm" icon="eye">Trang khoá học</LinkButton>}

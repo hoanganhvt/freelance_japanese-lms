@@ -9,14 +9,17 @@ import { Empty, ErrorBox, KanjiBadge, LinkButton, PageLoading, btnClass } from '
 import { StudentHeader } from '@/layouts/StudentLayout'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
 import { cx } from '@/lib/utils'
-import { courseCategory } from '@/lib/courseCatalog'
-import { matchesPracticeSection } from '@/lib/courseExams'
+import { courseCategory, courseSeriesFor, courseSeries } from '@/lib/courseCatalog'
+import { useSettings } from '@/lib/auth'
+import { jftCategories, matchesPracticeSection } from '@/lib/courseExams'
 import { ProgramCurriculum } from '@/components/Curriculum'
 
 export default function StudentCoursePage() {
   const { courseId = '' } = useParams()
   const [params] = useSearchParams()
   const fanpageUrl = useFanpageUrl()
+  const settings = useSettings()
+  const groups = courseSeries(settings)
   const view = useAsync(() => api.student.course(courseId), [courseId])
   useDocumentTitle(view.data?.course.title)
 
@@ -51,7 +54,7 @@ export default function StudentCoursePage() {
         </main>
       ) : course && courseCategory(course) !== 'other' ? (
         <main className="bg-white">
-          <ProgramCurriculum course={course} lessons={lessons} resources={view.data?.resources} path={base} home="/hoc" student
+          <ProgramCurriculum course={course} group={courseSeriesFor(course, groups)} lessons={lessons} resources={view.data?.resources} categories={jftCategories(settings)} path={base} home="/hoc" student
             actionFor={(lesson, item, section) => lesson.locked
               ? `/dang-ky/${course.slug}`
               : item.examId

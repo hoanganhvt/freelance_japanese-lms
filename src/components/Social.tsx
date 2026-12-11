@@ -37,7 +37,7 @@ export function SocialIcon({ platform, size = 56 }: { platform: SocialPlatform; 
   )
 }
 
-const CONTACTS = [
+export const CONTACTS = [
   { name: 'Zalo', href: 'https://zalo.me/0967771028', image: zaloIcon },
   { name: 'Facebook', href: FACEBOOK_URL, image: facebookIcon },
   { name: 'TikTok', href: 'https://www.tiktok.com/@coquynhjfta2', image: tiktokIcon },

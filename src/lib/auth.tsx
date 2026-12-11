@@ -48,12 +48,15 @@ export function RequireRole({ roles, children }: { roles: Role[]; children: Reac
 }
 
 // ---- Cài đặt công khai (tên trung tâm, thông tin liên hệ, ngân hàng) ----
-const SettingsCtx = createContext<Settings | null>(null)
+const SettingsCtx = createContext<{ settings: Settings | null; replaceSettings: (settings: Settings) => void }>({
+  settings: null, replaceSettings: () => {},
+})
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [s, setS] = useState<Settings | null>(null)
-  useEffect(() => { api.pub.settings().then(setS).catch(() => setS(null)) }, [])
-  return <SettingsCtx.Provider value={s}>{children}</SettingsCtx.Provider>
+  useEffect(() => { api.pub.settings().then(initial => setS(current => current ?? initial)).catch(() => {}) }, [])
+  return <SettingsCtx.Provider value={{ settings: s, replaceSettings: setS }}>{children}</SettingsCtx.Provider>
 }
 
-export const useSettings = () => useContext(SettingsCtx)
+export const useSettings = () => useContext(SettingsCtx).settings
+export const useReplaceSettings = () => useContext(SettingsCtx).replaceSettings

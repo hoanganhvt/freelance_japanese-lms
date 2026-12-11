@@ -5,8 +5,9 @@ import { courseCategory } from '@/lib/courseCatalog'
 import { KanjiBadge, btnClass } from './ui'
 import { Icon } from './Icon'
 
-export function CourseCard({ c, featured }: { c: CourseSummary; featured?: boolean }) {
+export function CourseCard({ c, featured, showExamLink }: { c: CourseSummary; featured?: boolean; showExamLink?: boolean }) {
   const jft = courseCategory(c) === 'jft'
+  const exams = jft || showExamLink
   return (
     <article className={cx('relative flex flex-col gap-3.5 rounded-[28px] bg-white p-6', featured && 'outline-2 outline-coral')}>
       {featured && <span className="absolute right-5 top-5 rounded-full bg-cta px-2.5 py-1 text-xs font-bold text-white">Phổ biến</span>}
@@ -21,7 +22,7 @@ export function CourseCard({ c, featured }: { c: CourseSummary; featured?: boole
       </ul>
       <div className="mt-auto flex flex-col gap-2 pt-1">
         <Link to={`/khoa-hoc/${c.slug}`} className={btnClass(featured ? 'primary' : 'secondary', 'md', 'w-full')}>Xem chi tiết</Link>
-        <Link to={jft ? `/khoa-hoc/${c.slug}?phan=exam` : `/hoc-thu/${c.slug}`} className="text-center text-sm font-semibold text-cta hover:text-cta-deep">{jft ? 'Xem đề thi' : 'Học thử bài 1'} ›</Link>
+        <Link to={exams ? `/khoa-hoc/${c.slug}?phan=${jft ? 'exam' : 'de-thi'}` : `/hoc-thu/${c.slug}`} className="text-center text-sm font-semibold text-cta hover:text-cta-deep">{exams ? 'Xem đề thi' : 'Học thử bài 1'} ›</Link>
       </div>
     </article>
   )

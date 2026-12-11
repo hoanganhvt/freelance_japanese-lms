@@ -31,7 +31,9 @@ const ExamEditorPage = lazy(() => import('@/pages/teacher/ExamEditorPage'))
 const StudentsPage = lazy(() => import('@/pages/admin/StudentsPage'))
 const PaymentsPage = lazy(() => import('@/pages/admin/PaymentsPage'))
 const CoursesAdminPage = lazy(() => import('@/pages/admin/CoursesAdminPage'))
+const CourseSeriesAdminPage = lazy(() => import('@/pages/admin/CourseSeriesAdminPage'))
 const NewsAdminPage = lazy(() => import('@/pages/admin/NewsAdminPage'))
+const FaqAdminPage = lazy(() => import('@/pages/admin/FaqAdminPage'))
 const StaffPage = lazy(() => import('@/pages/admin/StaffPage'))
 const SettingsPage = lazy(() => import('@/pages/admin/SettingsPage'))
 const FeedbackPage = lazy(() => import('@/pages/admin/FeedbackPage'))
@@ -47,8 +49,10 @@ const ADMIN_NAV: DashNavItem[] = [
   { to: '/admin', label: 'Học viên', icon: 'users', end: true },
   { to: '/admin/thanh-toan', label: 'Thanh toán QR', icon: 'qr' },
   { to: '/admin/khoa-hoc', label: 'Khoá học', icon: 'book' },
+  { to: '/admin/series', label: 'Series khóa học', icon: 'folder' },
   { to: '/admin/import', label: 'Import đề thi', icon: 'upload' },
   { to: '/admin/tin-tuc', label: 'Tin tức', icon: 'news' },
+  { to: '/admin/faq', label: 'Câu hỏi thường gặp', icon: 'chat' },
   { to: '/admin/cam-nhan', label: 'Cảm nhận học viên', icon: 'news' },
   { to: '/admin/gop-y', label: 'Góp ý', icon: 'chat' },
   { to: '/admin/nhan-su', label: 'Giáo viên & admin', icon: 'user' },
@@ -100,9 +104,11 @@ export default function App() {
                   <Route index element={<StudentsPage />} />
                   <Route path="thanh-toan" element={<PaymentsPage />} />
                   <Route path="khoa-hoc" element={<CoursesAdminPage />} />
+                  <Route path="series" element={<CourseSeriesAdminPage />} />
                   <Route path="khoa-hoc/noi-dung" element={<ContentPage admin />} />
                   <Route path="khoa-hoc/:courseId/de-thi" element={<CourseExamsPage admin />} />
                   <Route path="tin-tuc" element={<NewsAdminPage />} />
+                  <Route path="faq" element={<FaqAdminPage />} />
                   <Route path="import" element={<ImportPage />} />
                   <Route path="de-thi/:examId" element={<ExamEditorPage />} />
                   <Route path="cam-nhan" element={<ReviewsAdminPage />} />

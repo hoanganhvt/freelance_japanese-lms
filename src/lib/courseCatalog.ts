@@ -1,9 +1,28 @@
-import type { Course, CourseCategory } from '@/api/types'
+import type { Course, CourseCategory, CourseSeries, Settings } from '@/api/types'
 
 export const COURSE_CATEGORIES: Record<CourseCategory, string> = {
-  jft: 'Ôn JFT',
-  tokutei: 'Luyện thi Tokutei',
-  other: 'Khóa tiếng Nhật khác',
+  jft: 'JFT theo chuyên đề',
+  tokutei: 'Tokutei theo ngành',
+  other: 'Khóa học tiêu chuẩn',
+}
+
+const DEFAULT_COURSE_SERIES: CourseSeries[] = [
+  { id: 'jft', name: 'Luyện đề JFT', position: 1 },
+  { id: 'tokutei', name: 'Luyện thi Tokutei', position: 2 },
+  { id: 'other', name: 'Các khóa tiếng Nhật khác', position: 3 },
+]
+
+export function courseSeries(settings?: Pick<Settings, 'courseSeries'> | null): CourseSeries[] {
+  return settings?.courseSeries ?? DEFAULT_COURSE_SERIES
+}
+
+export function courseSeriesFor(course: Course, groups = DEFAULT_COURSE_SERIES): CourseSeries {
+  const category = courseCategory(course)
+  return groups.find(group => group.id === course.seriesId)
+    ?? groups.find(group => group.id === category)
+    ?? groups.find(group => group.id === 'other')
+    ?? groups[0]
+    ?? DEFAULT_COURSE_SERIES.find(group => group.id === category)!
 }
 
 export function courseCategory(course: Pick<Course, 'category' | 'code' | 'slug' | 'title'>): CourseCategory {

@@ -6,8 +6,8 @@ import type {
 } from './types'
 import type { DB } from './state'
 import { JFT_SECTIONS, contentProblem, optionFilled, optionProblem, addMonths, daysLeft, enrollmentStatus, genPassword, memoFor, scoreFor, slugify, uid, youtubeId } from '../lib/utils'
-import { DEFAULT_EXAM_FOLDER_TITLE, PRACTICE_TOPIC_TITLES, hasPracticeTopic, isDefaultExamFolder } from '../lib/courseExams'
-import { courseCategory } from '../lib/courseCatalog'
+import { DEFAULT_EXAM_FOLDER_TITLE, PRACTICE_TOPIC_TITLES, examCategory, hasPracticeTopic, isDefaultExamFolder, selectJftCategory } from '../lib/courseExams'
+import { courseCategory, courseSeriesFor } from '../lib/courseCatalog'
 import { webResourceUrl } from '../lib/tokutei'
 import { QUIZ_QUESTION_LIMIT } from '../lib/practiceQuiz'
 
@@ -22,6 +22,12 @@ interface Services {
   verifyPassword(password: string, stored?: string): Promise<boolean>
   wait<T>(value: T, ms?: number): Promise<T>
   importForm(url: string): Promise<ImportResult>
+  pdfImport?: {
+    fallbackKey?: string
+    getKey(): Promise<string | null>
+    setKey(key: string): Promise<void>
+    analyse(pdf: File, key: string): Promise<ImportResult>
+  }
   upload(file: File): Promise<{ url: string }>
 }
 
@@ -47,6 +53,13 @@ export function createApi(db: DB, services: Services): Api {
   const byOrder = <T extends { order: number }>(a: T, b: T) => a.order - b.order
   const courses = () => db.courses.filter(c => !c.deletedAt)
   const courseById = (id: ID) => db.courses.find(c => c.id === id && !c.deletedAt)
+  const siteSettings = () => ({ ...db.settings, courseSeries: db.courseSeries, jftCategories: db.jftCategories })
+  const activeJftCategory = (id: ID) => selectJftCategory(db.jftCategories, id).id
+  function checkExamCategory(category: ExamPlacement['category'], jft: boolean) {
+    if (category == null) return
+    if (jft ? !db.jftCategories.some(entry => entry.id === category)
+      : category !== 'exam' && !hasPracticeTopic(category as Topic['kind'])) fail('Không tìm thấy danh mục đề thi.', 404)
+  }
 
   function checkReview(rating: number, content: string) {
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) fail('Chọn số sao từ 1 đến 5.')
@@ -242,22 +255,35 @@ export function createApi(db: DB, services: Services): Api {
     return e
   }
 
-  async function createOrGrant(input: { email: string; name: string; phone?: string; courseId: ID; startDate: string }) {
+  /** Admin có thể tự đặt mật khẩu; để trống thì tạo ngẫu nhiên. */
+  function chosenPassword(value?: string) {
+    if (!value) return genPassword()
+    if (value.length < 8) fail('Mật khẩu cần ít nhất 8 ký tự.')
+    return value
+  }
+
+  async function createOrGrant(input: { email: string; name: string; phone?: string; courseIds: ID[]; startDate: string; password?: string }) {
     const email = input.email.trim().toLowerCase()
     if (!isGmail(email)) fail('Tài khoản học viên phải là địa chỉ Gmail (…@gmail.com).')
+    const courseIds = [...new Set(input.courseIds)]
+    if (!courseIds.length) fail('Chọn ít nhất một khoá học.')
     let user = db.users.find(u => u.email === email)
     let password: string | null = null
     if (user && user.role !== 'student') fail('Email này đang dùng cho tài khoản giáo viên/admin.')
+    // Kiểm tra hết các khoá trước khi tạo gì, để lỗi ở một khoá không để lại tài khoản/quyền dở dang.
+    for (const courseId of courseIds) {
+      const c = courseById(courseId) || fail('Không tìm thấy khoá học', 404)
+      if (user && db.enrollments.some(e => e.userId === user!.id && e.courseId === courseId && enrollmentStatus(e) !== 'expired')) {
+        fail(`Học viên đang có quyền học khoá "${c.title}" và chưa hết hạn.`)
+      }
+    }
     if (!user) {
-      password = genPassword()
+      password = chosenPassword(input.password)
       user = { id: uid('u-'), email, name: input.name.trim() || email, phone: input.phone, role: 'student', createdAt: new Date().toISOString(), password: await services.hashPassword(password) }
       db.users.push(user)
     }
-    if (db.enrollments.some(e => e.userId === user.id && e.courseId === input.courseId && enrollmentStatus(e) !== 'expired')) {
-      fail('Học viên đang có quyền học khoá này và chưa hết hạn.')
-    }
-    const enrollment = grantEnrollment(user.id, input.courseId, input.startDate)
-    return { user: publicUser(user), password, enrollment }
+    const enrollments = courseIds.map(courseId => grantEnrollment(user.id, courseId, input.startDate))
+    return { user: publicUser(user), password, enrollments }
   }
 
   function reorder<T extends { id: ID; order: number }>(list: T[], ids: ID[]) {
@@ -312,7 +338,7 @@ export function createApi(db: DB, services: Services): Api {
     },
 
     pub: {
-      async settings() { return wait(db.settings, 40) },
+      async settings() { return wait(siteSettings(), 40) },
       async courses() { return wait(courses().filter(c => c.published).map(c => summary(c, true))) },
       async course(slug) {
         const c = courses().find(x => x.slug === slug && x.published) || fail('Không tìm thấy khoá học', 404)
@@ -330,6 +356,7 @@ export function createApi(db: DB, services: Services): Api {
       },
       async news() { return wait(db.news.filter(x => x.published).sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))) },
       async newsItem(slug) { return wait(db.news.find(x => x.slug === slug && x.published) || fail('Không tìm thấy bài viết', 404)) },
+      async faqs() { return wait(db.faqs.filter(faq => faq.published).sort(byOrder)) },
       async createRegistration(input) {
         const c = courseById(input.courseId)
         if (!c?.published) return fail('Không tìm thấy khoá học', 404)
@@ -616,6 +643,11 @@ export function createApi(db: DB, services: Services): Api {
         }
         const { id: _i, topicId: _t, lessonId: _l, order: _o, ...rest } = input
         Object.assign(it, rest)
+        if (it.type === 'exam' && it.examCategory == null) {
+          const lesson = db.lessons.find(l => l.id === folder.lessonId)
+          const course = lesson && courseById(lesson.courseId)
+          if (course && courseCategory(course) === 'jft') it.examCategory = activeJftCategory(examCategory(it, folder))
+        }
         const qz = it.quizId && db.quizzes.find(q => q.id === it!.quizId)
         if (qz && input.title) qz.title = input.title
         save()
@@ -694,18 +726,20 @@ export function createApi(db: DB, services: Services): Api {
         }
         validateExam(input)
         const program = courseCategory(course)
+        checkExamCategory(placement.category, program === 'jft')
         const programPlacement = program === 'tokutei' || (program === 'jft' && !placement.lessonId && !placement.topicId && !placement.topicKind)
         const examStore = programPlacement
           ? db.lessons.find(l => l.courseId === courseId && l.title === 'Kho đề thi' && (l.examBank || program === 'jft')) ?? appendLesson(courseId, 'Kho đề thi')
           : undefined
         if (examStore && program === 'tokutei') examStore.examBank = true
         const topic = examTopic(courseId, examStore ? { lessonId: examStore.id } : placement)
-        const examCategory = program === 'tokutei' ? null
+        const category = program === 'tokutei' ? null
+          : program === 'jft' ? activeJftCategory(examCategory({ examCategory: placement.category }, topic))
           : placement.category !== undefined ? placement.category
           : hasPracticeTopic(topic.kind) ? topic.kind : null
         const exam = { ...input, courseId }
         db.exams.push(exam)
-        db.items.push({ id: uid('i-'), topicId: topic.id, order: db.items.filter(i => i.topicId === topic.id).length + 1, type: 'exam', title: exam.title, examId: exam.id, examCategory })
+        db.items.push({ id: uid('i-'), topicId: topic.id, order: db.items.filter(i => i.topicId === topic.id).length + 1, type: 'exam', title: exam.title, examId: exam.id, examCategory: category })
         save()
         return wait(exam)
       },
@@ -716,14 +750,16 @@ export function createApi(db: DB, services: Services): Api {
         const source = db.topics.find(t => t.id === item.topicId)
         if (!db.lessons.some(l => l.id === source?.lessonId && l.courseId === courseId)
           || !db.exams.some(e => e.id === item.examId)) fail('Không tìm thấy đề thi trong khóa này', 404)
-        if (courseCategory(course) === 'tokutei') return wait(item)
-        if (courseCategory(course) === 'jft' && placement.category !== undefined) {
-          item.examCategory = placement.category
+        const program = courseCategory(course)
+        if (program === 'tokutei') return wait(item)
+        if (program === 'jft' && placement.category !== undefined) {
+          checkExamCategory(placement.category, true)
+          item.examCategory = activeJftCategory(placement.category ?? 'exam')
           save()
           return wait(item)
         }
         const target = examTopic(courseId, placement)
-        const category = hasPracticeTopic(target.kind) ? target.kind : null
+        const category = program === 'jft' ? activeJftCategory(examCategory({}, target)) : hasPracticeTopic(target.kind) ? target.kind : null
         if (target.id === item.topicId && item.examCategory === category) return wait(item)
         item.examCategory = category
         if (target.id === item.topicId) { save(); return wait(item) }
@@ -739,6 +775,17 @@ export function createApi(db: DB, services: Services): Api {
         need('teacher', 'admin')
         if (!/^https:\/\/(docs\.google\.com\/forms|forms\.gle)\//.test(url.trim())) fail('Link chưa đúng định dạng Google Form (docs.google.com/forms/… hoặc forms.gle/…).')
         return services.importForm(url.trim())
+      },
+      async pdfImportEnabled() {
+        need('teacher', 'admin')
+        return Boolean(services.pdfImport?.fallbackKey || await services.pdfImport?.getKey())
+      },
+      async importPdf(file) {
+        need('teacher', 'admin')
+        const pdfImport = services.pdfImport
+        const key = await pdfImport?.getKey() || pdfImport?.fallbackKey
+        if (!pdfImport || !key) throw new ApiError('Admin chưa cài đặt khóa API Gemini.', 409)
+        return pdfImport.analyse(file, key)
       },
       async progress(courseId) {
         need('teacher', 'admin')
@@ -806,13 +853,29 @@ export function createApi(db: DB, services: Services): Api {
         save()
         return wait({ password })
       },
+      async deleteUser(userId) {
+        const me = need('admin')
+        if (userId === me.id) fail('Không thể xoá tài khoản đang đăng nhập.')
+        const u = db.users.find(x => x.id === userId) || fail('Không tìm thấy tài khoản', 404)
+        db.users = db.users.filter(x => x.id !== u.id)
+        db.enrollments = db.enrollments.filter(e => e.userId !== u.id)
+        db.attempts = db.attempts.filter(a => a.userId !== u.id)
+        delete db.progress[u.id]
+        delete db.watched[u.id]
+        delete db.activity[u.id]
+        Object.keys(db.sessions).forEach(t => { if (db.sessions[t] === u.id) delete db.sessions[t] })
+        // Cảm nhận đã viết vẫn giữ lại (như cảm nhận admin nhập tay), chỉ bỏ liên kết tài khoản.
+        db.reviews.forEach(r => { if (r.userId === u.id) delete r.userId })
+        save()
+        return wait(undefined)
+      },
       async staff() { need('admin'); return wait(db.users.filter(u => u.role !== 'student').map(publicUser)) },
       async createStaff(input) {
         need('admin')
         const email = input.email.trim().toLowerCase()
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('Email chưa đúng.')
         if (db.users.some(u => u.email === email)) fail('Email đã tồn tại.')
-        const password = genPassword()
+        const password = chosenPassword(input.password)
         const user = { id: uid('u-'), email, name: input.name.trim() || email, role: input.role, createdAt: new Date().toISOString(), password: await services.hashPassword(password) }
         db.users.push(user)
         save()
@@ -826,11 +889,11 @@ export function createApi(db: DB, services: Services): Api {
         need('admin')
         const r = db.registrations.find(x => x.id === id) || fail('Không tìm thấy đăng ký', 404)
         if (r!.status !== 'pending') fail('Đăng ký này đã được xử lý.')
-        const res = await createOrGrant({ email: r!.email, name: r!.name, phone: r!.phone, courseId: r!.courseId, startDate })
+        const { enrollments: [enrollment], ...res } = await createOrGrant({ email: r!.email, name: r!.name, phone: r!.phone, courseIds: [r!.courseId], startDate })
         r!.status = 'confirmed'
         r!.handledAt = new Date().toISOString()
         save()
-        return wait(res)
+        return wait({ ...res, enrollment })
       },
       async rejectRegistration(id) {
         need('admin')
@@ -844,6 +907,7 @@ export function createApi(db: DB, services: Services): Api {
       async courses() { need('admin'); return wait(courses().map(c => summary(c))) },
       async saveCourse(input) {
         need('admin')
+        if (input.seriesId && !db.courseSeries.some(series => series.id === input.seriesId)) fail('Không tìm thấy series khóa học.', 404)
         if (input.displayOrder !== undefined && (!Number.isInteger(input.displayOrder) || input.displayOrder < 1 || input.displayOrder > 9999)) fail('Thứ tự hiển thị phải là số nguyên từ 1 đến 9999.')
         let c = input.id ? courseById(input.id) : undefined
         if (input.id && !c) fail('Không tìm thấy khoá học', 404)
@@ -854,9 +918,71 @@ export function createApi(db: DB, services: Services): Api {
           db.courses.push(c)
         }
         Object.assign(c, { ...input, id: c.id })
+        c.seriesId ||= courseSeriesFor(c, db.courseSeries).id
         if (input.code) c.code = input.code.toUpperCase()
         save()
         return wait(c)
+      },
+      async saveCourseSeries(input) {
+        need('admin')
+        const name = input.name.trim()
+        const series = db.courseSeries
+        if (!name || name.length > 120) fail('Tên series phải từ 1 đến 120 ký tự.')
+        if (input.id && !series.some(entry => entry.id === input.id)) fail('Không tìm thấy series khóa học.', 404)
+        if (series.some(entry => entry.id !== input.id && entry.name.toLocaleLowerCase('vi') === name.toLocaleLowerCase('vi'))) fail('Tên series đã được sử dụng.', 409)
+        if (!input.id && series.length >= 60) fail('Đã đạt giới hạn 60 series.')
+        db.courseSeries = input.id
+          ? series.map(entry => entry.id === input.id ? { ...entry, name } : entry)
+          : [...series, { id: uid('series-'), name, position: (series.at(-1)?.position ?? 0) + 1 }]
+        save()
+        return wait(siteSettings())
+      },
+      async deleteCourseSeries(id, targetSeriesId) {
+        need('admin')
+        const series = db.courseSeries
+        if (!series.some(entry => entry.id === id)) fail('Không tìm thấy series khóa học.', 404)
+        const remaining = series.filter(entry => entry.id !== id)
+        if (!remaining.length) fail('Cần giữ lại ít nhất một series khóa học.', 409)
+        if (targetSeriesId && !remaining.some(entry => entry.id === targetSeriesId)) fail('Chọn một series nhận hợp lệ.')
+        const affected = db.courses.filter(course => courseSeriesFor(course, series).id === id)
+        if (!targetSeriesId && affected.some(course => !course.deletedAt)) fail('Chọn series nhận các khóa học trước khi xóa.', 409)
+        for (const course of affected) course.seriesId = targetSeriesId ?? courseSeriesFor(course, remaining).id
+        db.courseSeries = remaining
+        save()
+        return wait(siteSettings())
+      },
+      async saveJftCategory(input) {
+        need('admin')
+        const name = input.name.trim()
+        const categories = db.jftCategories
+        if (!name || name.length > 120) fail('Tên danh mục phải từ 1 đến 120 ký tự.')
+        if (input.id && !categories.some(entry => entry.id === input.id)) fail('Không tìm thấy danh mục JFT.', 404)
+        if (categories.some(entry => entry.id !== input.id && entry.name.toLocaleLowerCase('vi') === name.toLocaleLowerCase('vi'))) fail('Tên danh mục đã được sử dụng.', 409)
+        if (!input.id && categories.length >= 60) fail('Đã đạt giới hạn 60 danh mục JFT.')
+        db.jftCategories = input.id
+          ? categories.map(entry => entry.id === input.id ? { ...entry, name } : entry)
+          : [...categories, { id: uid('jft-'), name, position: (categories.at(-1)?.position ?? 0) + 1 }]
+        save()
+        return wait(siteSettings())
+      },
+      async deleteJftCategory(id, targetCategoryId) {
+        need('admin')
+        if (!db.jftCategories.some(entry => entry.id === id)) fail('Không tìm thấy danh mục JFT.', 404)
+        const remaining = db.jftCategories.filter(entry => entry.id !== id)
+        if (!remaining.length) fail('Cần giữ lại ít nhất một danh mục JFT.', 409)
+        if (targetCategoryId && !remaining.some(entry => entry.id === targetCategoryId)) fail('Chọn một danh mục nhận hợp lệ.')
+        const jftCourses = new Set(db.courses.filter(course => courseCategory(course) === 'jft').map(course => course.id))
+        const jftLessons = new Set(db.lessons.filter(lesson => jftCourses.has(lesson.courseId)).map(lesson => lesson.id))
+        const jftTopics = new Map(db.topics.filter(topic => jftLessons.has(topic.lessonId)).map(topic => [topic.id, topic]))
+        const affected = db.items.filter(item => {
+          const topic = jftTopics.get(item.topicId)
+          return item.type === 'exam' && topic && activeJftCategory(examCategory(item, topic)) === id
+        })
+        if (affected.length && !targetCategoryId) fail('Chọn danh mục nhận các đề thi trước khi xóa.', 409)
+        if (targetCategoryId) for (const item of affected) item.examCategory = targetCategoryId
+        db.jftCategories = remaining
+        save()
+        return wait(siteSettings())
       },
       async deleteCourse(id) {
         need('admin')
@@ -865,6 +991,26 @@ export function createApi(db: DB, services: Services): Api {
         c.deletedAt = new Date().toISOString()
         save()
         return wait(undefined)
+      },
+      async faqs() { need('admin'); return wait([...db.faqs].sort(byOrder)) },
+      async saveFaq(input) {
+        need('admin')
+        const question = input.question.trim()
+        const answer = input.answer.trim()
+        if (!question || question.length > 200) fail('Câu hỏi cần có từ 1 đến 200 ký tự.')
+        if (!answer || answer.length > 5000) fail('Câu trả lời cần có từ 1 đến 5.000 ký tự.')
+        const content = { question, answer, published: input.published }
+        const item = input.id
+          ? Object.assign(db.faqs.find(faq => faq.id === input.id) || fail('Không tìm thấy câu hỏi.', 404), content)
+          : { ...content, id: uid('faq'), order: Math.max(0, ...db.faqs.map(faq => faq.order)) + 1 }
+        if (!input.id) db.faqs.push(item)
+        save()
+        return wait(item)
+      },
+      async deleteFaq(id) {
+        need('admin')
+        db.faqs = db.faqs.filter(faq => faq.id !== id)
+        save()
       },
       async news() { need('admin'); return wait([...db.news].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))) },
       async saveNews(input) {
@@ -884,16 +1030,31 @@ export function createApi(db: DB, services: Services): Api {
         return wait(item as News)
       },
       async deleteNews(id) { need('admin'); db.news = db.news.filter(x => x.id !== id); save(); return wait(undefined) },
-      async settings() { need('admin'); return wait(db.settings) },
+      async settings() { need('admin'); return wait(siteSettings()) },
+      async pdfImportSettings() {
+        need('admin')
+        const stored = await services.pdfImport?.getKey()
+        if (!stored && services.pdfImport?.fallbackKey) return { configured: true, fromWorker: true }
+        return { configured: Boolean(stored) }
+      },
+      async savePdfImportKey(apiKey) {
+        need('admin')
+        const pdfImport = services.pdfImport
+        if (!pdfImport) throw new ApiError('Cấu hình Gemini cần kết nối máy chủ.', 503)
+        await pdfImport.setKey(apiKey)
+        if (!apiKey && pdfImport.fallbackKey) return { configured: true, fromWorker: true }
+        return { configured: Boolean(apiKey) }
+      },
       async saveSettings(s) {
         need('admin')
         if (!s.memoTemplate.includes('{PHONE}')) fail('Cú pháp nội dung chuyển khoản nên có {PHONE} để đối soát.')
         if ([s.facebook, s.mapUrl].some(v => v && !/^https?:\/\//i.test(v))) fail('Link Facebook / Google Maps phải bắt đầu bằng https://')
         if (s.heroBgColor && !/^#[0-9a-f]{6}$/i.test(s.heroBgColor)) fail('Mã màu nền phải có dạng #RRGGBB.')
         if (Object.values(s.social ?? {}).some(x => x?.url && !/^https?:\/\//i.test(x.url))) fail('Link YouTube / TikTok / Facebook phải bắt đầu bằng https://')
-        db.settings = s
+        const { courseSeries: _series, jftCategories: _categories, ...site } = s
+        db.settings = site
         save()
-        return wait(s)
+        return wait(siteSettings())
       },
       async feedbacks(status) {
         need('admin')

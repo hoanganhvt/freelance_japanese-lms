@@ -6,7 +6,6 @@ import { useAsync, useDocumentTitle } from '@/lib/hooks'
 import { PageHead } from '@/layouts/DashLayout'
 import { Badge, Button, ErrorBox, Field, Input, LinkButton, PageLoading, Select, Toggle, errMsg, useToast } from '@/components/ui'
 import { QuestionListEditor } from '@/components/QuestionEditor'
-import { PRACTICE_TOPIC_KINDS } from '@/lib/courseExams'
 
 export default function ExamEditorPage() {
   const { examId = '' } = useParams()
@@ -22,8 +21,8 @@ export default function ExamEditorPage() {
   if (res.loading || (!exam && !res.error)) return <div className="p-8"><PageLoading /></div>
   if (res.error) return <ErrorBox error={res.error} onRetry={res.reload} />
   const e = exam!
-  const category = PRACTICE_TOPIC_KINDS.find(kind => kind === params.get('chuyen-de'))
-  const listPath = `${admin ? '/admin' : '/giao-vien'}/khoa-hoc/${encodeURIComponent(params.get('khoa') || e.courseId)}/de-thi${category ? `?chuyen-de=${category}` : ''}`
+  const category = params.get('chuyen-de')
+  const listPath = `${admin ? '/admin' : '/giao-vien'}/khoa-hoc/${encodeURIComponent(params.get('khoa') || e.courseId)}/de-thi${category ? `?chuyen-de=${encodeURIComponent(category)}` : ''}`
   const set = (patch: Partial<Exam>) => setExam(current => current?.id === e.id ? { ...current, ...patch } : current)
 
   async function save() {

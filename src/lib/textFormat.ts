@@ -68,3 +68,20 @@ export function updateTextFormat(before: string, after: string, format: readonly
   styles.fill(inherited, start, newEnd)
   return toRanges(styles)
 }
+
+/** Đổi văn bản có thẻ <u>, <i>, <b> thành chữ thuần + vùng định dạng. Thẻ thiếu/thừa được bỏ qua. */
+export function fromMarkup(value: string): { text: string; format?: TextFormat[] } {
+  const tag: Record<string, number> = { u: textStyle.underline, i: textStyle.italic, b: textStyle.bold }
+  const count: Record<number, number> = {}
+  let text = ''
+  const styles: number[] = []
+  for (const part of value.split(/(<\/?[uib]>)/)) {
+    const m = part.match(/^<(\/?)([uib])>$/)
+    if (m) { const st = tag[m[2]]; count[st] = Math.max(0, (count[st] ?? 0) + (m[1] ? -1 : 1)); continue }
+    const st = Object.entries(count).reduce((sum, [k, n]) => n > 0 ? sum | Number(k) : sum, 0)
+    for (let k = 0; k < part.length; k++) styles.push(st)
+    text += part
+  }
+  const format = toRanges(Uint8Array.from(styles))
+  return format.length ? { text, format } : { text }
+}

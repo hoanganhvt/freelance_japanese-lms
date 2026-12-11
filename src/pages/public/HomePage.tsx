@@ -3,22 +3,16 @@ import { Link } from 'react-router-dom'
 import { api } from '@/api'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
 import { CourseShowcase } from '@/components/CourseShowcase'
+import { jftCategories } from '@/lib/courseExams'
 import { Icon } from '@/components/Icon'
 import { ErrorBox, LinkButton, PageLoading, SectionTitle } from '@/components/ui'
 import { cx, fmtDate } from '@/lib/utils'
 import { useSettings } from '@/lib/auth'
+import { courseSeries } from '@/lib/courseCatalog'
 import { heroBackground } from '@/lib/contact'
 import ContactSection from './ContactSection'
 import ReviewsSection from './ReviewsSection'
 import SocialStrip from './SocialStrip'
-
-const FAQ = [
-  ['Khoá học có thời hạn bao lâu?', 'Mỗi khoá học có thời hạn 2 tháng, bắt đầu từ ngày admin cấp tài khoản (hoặc cấp quyền khoá học) cho bạn. Sau 2 tháng, khoá học tự đóng quyền truy cập.'],
-  ['Tôi quên mật khẩu thì làm sao?', 'Liên hệ admin qua Hotline/Zalo hoặc email. Admin sẽ cấp lại mật khẩu mới cho tài khoản Gmail của bạn. Sau khi đăng nhập, bạn có thể tự đổi mật khẩu trong mục Hồ sơ.'],
-  ['Có phải học xong bài trước mới mở bài sau không?', 'Không. Bạn có thể học bất kỳ bài nào. Hệ thống chỉ hiển thị % hoàn thành của từng phần luyện tập để bạn theo dõi.'],
-  ['Thanh toán như thế nào?', 'Quét mã QR ngân hàng hiển thị ở bước thanh toán và ghi đúng nội dung chuyển khoản. Admin đối soát rồi tạo tài khoản cho bạn.'],
-  ['Tôi có được học thử trước không?', 'Có. Mỗi khoá học mở miễn phí 1 bài, gồm video, bài tập và chấm điểm — không cần tài khoản.'],
-]
 
 function DemoCard() {
   const [pick, setPick] = useState<number | null>(null)
@@ -54,7 +48,9 @@ export default function HomePage() {
   const courses = useAsync(() => api.pub.courses())
   const news = useAsync(() => api.pub.news())
   const reviews = useAsync(() => api.pub.reviews())
-  const [faq, setFaq] = useState(0)
+  const { data: faqs, error: faqError, loading: faqLoading, reload: reloadFaqs } = useAsync(() => api.pub.faqs())
+  const [openFaq, setOpenFaq] = useState<string | null>()
+  const activeFaq = openFaq === undefined ? faqs?.[0]?.id : openFaq
   const settings = useSettings()
 
   return (
@@ -86,7 +82,7 @@ export default function HomePage() {
           <SectionTitle center eyebrow="Khoá học" title="Chọn khoá hợp với mục tiêu." sub="Mỗi khoá có thời hạn 2 tháng tính từ ngày được cấp tài khoản." />
           {courses.loading ? <PageLoading /> : courses.error ? <ErrorBox error={courses.error} onRetry={courses.reload} /> : (
             <div className="mt-11">
-              <CourseShowcase courses={courses.data ?? []} />
+              <CourseShowcase courses={courses.data ?? []} groups={courseSeries(settings)} categories={jftCategories(settings)} />
             </div>
           )}
         </div>
@@ -176,12 +172,15 @@ export default function HomePage() {
       <section id="faq" className="mx-auto max-w-[820px] scroll-mt-20 px-6 py-24">
         <h2 className="mb-7 text-center text-[34px] font-extrabold tracking-[-1.2px] sm:text-[44px]">Câu hỏi thường gặp.</h2>
         <div className="flex flex-col gap-2.5">
-          {FAQ.map(([qq, a], i) => (
-            <div key={qq} className="overflow-hidden rounded-[20px] bg-cream">
-              <button aria-expanded={faq === i} onClick={() => setFaq(faq === i ? -1 : i)} className="flex w-full items-center justify-between gap-4 px-5.5 py-5 text-left text-[17px] font-bold">
-                {qq}<span className="text-[22px] text-cta">{faq === i ? '−' : '+'}</span>
+          {faqError && <ErrorBox error={faqError} onRetry={reloadFaqs} />}
+          {faqLoading && <PageLoading />}
+          {faqs?.length === 0 && !faqLoading && !faqError && <p className="text-center text-ink-2">Chưa có câu hỏi thường gặp.</p>}
+          {faqs?.map(({ id, question, answer }) => (
+            <div key={id} className="overflow-hidden rounded-[20px] bg-cream">
+              <button aria-expanded={activeFaq === id} aria-controls={`answer-${id}`} onClick={() => setOpenFaq(activeFaq === id ? null : id)} className="flex w-full items-center justify-between gap-4 px-5.5 py-5 text-left text-[17px] font-bold">
+                <span className="min-w-0 wrap-break-word">{question}</span><span aria-hidden="true" className="text-[22px] text-cta">{activeFaq === id ? '−' : '+'}</span>
               </button>
-              {faq === i && <p className="px-5.5 pb-5 text-[15px] leading-relaxed text-[#4a4a4f]">{a}</p>}
+              <p id={`answer-${id}`} hidden={activeFaq !== id} className="whitespace-pre-wrap wrap-break-word px-5.5 pb-5 text-[15px] leading-relaxed text-[#4a4a4f]">{answer}</p>
             </div>
           ))}
         </div>

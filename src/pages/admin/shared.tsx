@@ -12,7 +12,7 @@ export function inputToIso(v: string) {
 export const isoToInput = (iso: string) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10) }
 export const endPreview = (v: string, months = 2) => (v ? fmtDate(addMonths(inputToIso(v), months)) : '—')
 
-export interface Credentials { user: User; password: string | null; enrollment?: Enrollment; course?: CourseSummary }
+export interface Credentials { user: User; password: string | null; enrollment?: Enrollment; course?: CourseSummary; grants?: { course: CourseSummary; enrollment: Enrollment }[] }
 
 export function credentialsText(c: Credentials, siteName = 'Nihongo LMS') {
   const lines = [
@@ -22,7 +22,8 @@ export function credentialsText(c: Credentials, siteName = 'Nihongo LMS') {
     c.password ? `• Mật khẩu: ${c.password}` : '• Mật khẩu: dùng mật khẩu hiện tại của bạn',
     `• Đăng nhập tại: ${window.location.origin}/dang-nhap`,
   ]
-  if (c.enrollment && c.course) lines.push(`• Khoá học: ${c.course.title} — từ ${fmtDate(c.enrollment.startDate)} đến ${fmtDate(c.enrollment.endDate)}`)
+  const grants = c.grants ?? (c.enrollment && c.course ? [{ course: c.course, enrollment: c.enrollment }] : [])
+  for (const { course, enrollment } of grants) lines.push(`• Khoá học: ${course.title} — từ ${fmtDate(enrollment.startDate)} đến ${fmtDate(enrollment.endDate)}`)
   if (c.password) lines.push('Bạn nên đổi mật khẩu trong mục Hồ sơ sau lần đăng nhập đầu tiên.')
   return lines.join('\n')
 }

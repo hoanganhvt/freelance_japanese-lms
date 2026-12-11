@@ -10,7 +10,7 @@ import { Icon } from '@/components/Icon'
 import { SocialWidget } from '@/components/Social'
 import { YouTubeEmbed } from '@/components/media'
 import { TOPIC_META, cx } from '@/lib/utils'
-import { examCategory, topicDisplayTitle } from '@/lib/courseExams'
+import { examCategory, jftCategories, selectJftCategory, topicDisplayTitle } from '@/lib/courseExams'
 import { courseCategory } from '@/lib/courseCatalog'
 import { practiceAnswers } from '@/lib/practiceQuiz'
 
@@ -53,7 +53,7 @@ export default function LessonPage({ trial = false }: { trial?: boolean }) {
   }
   if (v && courseCategory(v.course) === 'jft') {
     const item = items.find(i => i.id === sp.get('muc') && i.type === 'exam' && i.examId)
-    const section = item ? examCategory(item, item) ?? 'exam' : 'exam'
+    const section = selectJftCategory(jftCategories(s), item ? examCategory(item, item) : 'exam').id
     const list = trial ? `/khoa-hoc/${v.course.slug}` : `/hoc/khoa-hoc/${encodeURIComponent(v.course.id)}`
     const target = item?.examId && user?.role === 'student'
       ? `/hoc/de-thi/${encodeURIComponent(item.examId)}?khoa=${encodeURIComponent(v.course.id)}&phan=${section}`
